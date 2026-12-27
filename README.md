@@ -123,7 +123,6 @@ docker cp fallenleaf:/work/FallenLeaf.nro jogo/
 
 O passo 4 cria a pasta `jogo/mods`, feita com arquivos da sua cópia. Não a compartilhe.
 
-> [!NOTE]
 > **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), e a ferramenta que os gera ainda não está pronta para publicação. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
 
 Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do Rust podem exigir ajustes no `patches/libc-newlib.patch`.
