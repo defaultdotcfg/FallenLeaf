@@ -72,8 +72,22 @@ Este projeto não fornece esses arquivos e não ajuda a encontrá-los.
 
 ### Gerando o executável
 
-> [!WARNING]
-> Na v0.1, a montagem é feita por linha de comando e pensada para quem já compila projetos. Ainda não existe um instalador de um clique.
+O **Montador do FallenLeaf** vai fazer tudo por você: escolha os seus `game.cci` e `update.cia`, clique em **Montar** e receba a pasta pronta para copiar para o cartão. Ele terá duas versões:
+
+| Versão | Como usar | Para quem |
+|---|---|---|
+| **Navegador** | Abra a página no Chrome ou no Edge, sem instalar nada. | Quem usa outro sistema ou não quer baixar um programa. |
+| **Windows** | Baixe e abra o programa. | Quem quer terminar mais rápido. |
+
+Nas duas, os arquivos do jogo ficam no seu computador: nada é enviado para a internet.
+
+> [!NOTE]
+> **O montador ainda está em desenvolvimento** e não está disponível para baixar. Quando ficar pronto, o link vai aparecer aqui e em [Releases](https://github.com/defaultdotcfg/FallenLeaf/releases). Até lá, só dá para montar pela linha de comando.
+
+<details>
+<summary><b>Montar pela linha de comando (avançado)</b></summary>
+
+<br>
 
 Você vai precisar do [Docker](https://www.docker.com/), do Python 3 e do [3dsrecomp](https://github.com/fearkov/3dsrecomp). O devkitPro vem na imagem do Docker, e o Rust é instalado pelo primeiro script. Baixe este repositório e abra o terminal na pasta dele.
 
@@ -113,6 +127,8 @@ O passo 4 cria a pasta `jogo/mods`, feita com arquivos da sua cópia. Não a com
 > **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), e a ferramenta que os gera ainda não está pronta para publicação. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
 
 Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do Rust podem exigir ajustes no `patches/libc-newlib.patch`.
+
+</details>
 
 ### O que há em cada pasta
 
