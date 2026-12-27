@@ -29,6 +29,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 - [Recursos](#recursos)
 - [Jogando](#jogando)
   - [O que você precisa](#o-que-você-precisa)
+  - [Arquivos compatíveis](#arquivos-compatíveis)
   - [Gerando o executável](#gerando-o-executável)
   - [O que há em cada pasta](#o-que-há-em-cada-pasta)
   - [Instalando no Switch](#instalando-no-switch)
@@ -64,11 +65,30 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 |---|---|
 | Console | Nintendo Switch desbloqueado, com Atmosphère |
 | Jogo | Animal Crossing: New Leaf, da **sua própria cópia**, já descriptografado, com o nome `game.cci` |
-| ID do título | `0004000000086300` |
 | Atualização | Welcome amiibo, também da sua cópia e descriptografada, com o nome `update.cia` |
 | Espaço no cartão | Cerca de 1,5 GB |
 
 Este projeto não fornece esses arquivos e não ajuda a encontrá-los.
+
+### Arquivos compatíveis
+
+O port foi feito para **uma versão específica** do jogo e da atualização. Confira se os seus arquivos são estes:
+
+| | Jogo base | Atualização |
+|---|---|---|
+| **Nome** | Animal Crossing: New Leaf | Animal Crossing: New Leaf (Welcome amiibo) |
+| **Região** | EUA (USA) | EUA (USA) |
+| **ID do título** | `0004000000086300` | `0004000E00086300` |
+| **Código do produto** | `CTR-P-EGDE` | `CTR-U-EGDE` |
+| **Versão** | 3.0.0 (`v3072`) | 6.3.0 (`v6192`) |
+| **Formato** | `.cci` descriptografado | `.cia` descriptografado |
+| **Nome do arquivo** | `game.cci` | `update.cia` |
+| **Tamanho aproximado** | 776 MB | 276 MB |
+
+- **Os dois arquivos são obrigatórios** e precisam estar descriptografados. Um arquivo ainda criptografado não abre.
+- **Só mudar a extensão não funciona:** o jogo base precisa ser convertido de verdade para `.cci`.
+- **A atualização pode aparecer como 6.0.0** (`v6144`) depois de descriptografada. É normal: algumas ferramentas regravam só o número principal da versão.
+- **Outras versões não são compatíveis**, como a europeia, a japonesa, a coreana e a edição *Welcome amiibo* vendida como jogo completo. O código delas é diferente.
 
 ### Gerando o executável
 
@@ -206,7 +226,7 @@ Ele foi aberto pelo Álbum. Abra o hbmenu segurando R ao iniciar um jogo.
 Faltaram os arquivos da pasta `dados` na montagem. O jogo funciona normalmente sem eles.
 
 **O jogo não carregou.**
-Confira os nomes `game.cci` e `update.cia`, a pasta `/switch/acnl/` e se os dois estão descriptografados.
+Confira se os seus arquivos estão em [Arquivos compatíveis](#arquivos-compatíveis), os nomes `game.cci` e `update.cia`, a pasta `/switch/acnl/` e se os dois estão descriptografados.
 
 **Ficou lento no portátil.**
 Troque para o perfil Máximo, que usa mais placa de vídeo. Se quiser menos calor e mais bateria, use o Econômico.
