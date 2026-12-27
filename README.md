@@ -1,2 +1,229 @@
+<p align="center">
+  <img src="assets/FallenLeaf-logo.svg" width="160" alt="Ícone do FallenLeaf: uma folha de carvalho laranja em um quadrado claro">
+</p>
+
 # FallenLeaf
-ACNL port to Nintendo Switch
+
+> Animal Crossing: New Leaf rodando de forma **nativa** no Nintendo Switch.
+
+O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome amiibo) para o Switch. Ele não usa um emulador externo: o código da sua cópia do jogo é recompilado para o processador do console, e um renderizador próprio desenha a imagem na placa de vídeo do Switch. O projeto tem duas partes:
+
+| Parte | O que é | O que faz |
+|---|---|---|
+| **Jogo** | O New Leaf adaptado para uma tela só. | A tela de cima ocupa a TV inteira, e a de baixo vira quadros, botões e atalhos que aparecem quando são necessários. |
+| **Launcher** | O menu que abre antes do jogo, em português, inglês e espanhol. | Cuida de perfis, backups do save, aparência do personagem, criação de cidade e desempenho. |
+
+> [!IMPORTANT]
+> **Nenhum arquivo do jogo é distribuído aqui, nem o `FallenLeaf.nro` pronto.** O executável contém o código do jogo recompilado, então cada pessoa precisa gerar o seu a partir da própria cópia.
+
+> [!NOTE]
+> Este é um projeto de fã, feito com ajuda de ferramentas de IA. A v0.1 é a primeira versão e ainda pode ter erros. Se encontrar algum, abra uma *issue*.
+
+**Plataforma testada:** Nintendo Switch desbloqueado, na base e no modo portátil.
+**Idioma do jogo:** o da sua cópia. O seletor de idioma muda só o launcher e os avisos do FallenLeaf.
+
+---
+
+## Índice
+
+- [Recursos](#recursos)
+- [Jogando](#jogando)
+  - [O que você precisa](#o-que-você-precisa)
+  - [Gerando o executável](#gerando-o-executável)
+  - [O que há em cada pasta](#o-que-há-em-cada-pasta)
+  - [Instalando no Switch](#instalando-no-switch)
+- [Desempenho](#desempenho)
+- [Controles](#controles)
+- [O que ainda falta](#o-que-ainda-falta)
+- [Problemas comuns](#problemas-comuns)
+- [Agradecimentos](#agradecimentos)
+- [Licença](#licença)
+
+---
+
+## Recursos
+
+- **Imagem em 1080p na base**, com a cena desenhada em 4x a resolução original, e em 720p no portátil.
+- **Três perfis para o portátil**, do mais econômico ao mais bonito.
+- **Três câmeras na vila:** a original, a clássica do GameCube e a livre, em 360°.
+- **Segunda tela integrada:** minimapa, mapa em tela cheia, inventário e respostas, tudo por botão ou toque.
+- **Teclado do Switch** para nomes e chat.
+- **Perfis e backups:** várias cidades no mesmo cartão, com cópia do save antes de cada mudança.
+- **Editor de personagem:** penteado, rosto, cores e roupas iniciais.
+- **Assistente de cidade nova:** escolha nome, aniversário, mapa, lugar da barraca e os cinco primeiros vizinhos.
+- **Fotos em PNG**, salvas na pasta do jogo.
+
+---
+
+## Jogando
+
+### O que você precisa
+
+| Item | Detalhe |
+|---|---|
+| Console | Nintendo Switch desbloqueado, com Atmosphère |
+| Jogo | Animal Crossing: New Leaf, da **sua própria cópia**, já descriptografado, com o nome `game.cci` |
+| ID do título | `0004000000086300` |
+| Atualização | Welcome amiibo, também da sua cópia e descriptografada, com o nome `update.cia` |
+| Espaço no cartão | Cerca de 1,5 GB |
+
+Este projeto não fornece esses arquivos e não ajuda a encontrá-los.
+
+### Gerando o executável
+
+> [!WARNING]
+> Na v0.1, a montagem é feita por linha de comando e pensada para quem já compila projetos. Ainda não existe um instalador de um clique.
+
+Você vai precisar do [Docker](https://www.docker.com/), do Python 3 e do [3dsrecomp](https://github.com/fearkov/3dsrecomp). O devkitPro vem na imagem do Docker, e o Rust é instalado pelo primeiro script. Baixe este repositório e abra o terminal na pasta dele.
+
+**1. Transforme o código do jogo em C.** Coloque `game.cci` e `update.cia` na pasta `jogo` e rode:
+
+```
+python ferramentas/cxi.py jogo/update.cia jogo/update.cxi
+3dsrecomp port jogo/update.cxi jogo/port
+```
+
+**2. Abra o container**, na pasta do projeto. Este comando é do PowerShell:
+
+```
+docker run -d --name fallenleaf -v "${PWD}:/repo" -v "${PWD}/jogo:/work/game" devkitpro/devkita64 sleep infinity
+```
+
+**3. Prepare, compile e monte:**
+
+```
+docker exec fallenleaf bash /repo/scripts/1-preparar.sh
+docker exec fallenleaf bash /repo/scripts/2-jogo.sh /work/game/port/code
+docker exec fallenleaf bash /repo/scripts/3-montar.sh
+```
+
+No fim, o resultado precisa mostrar `rc=0` e `game functions linked: 79100`. O segundo script é o mais demorado.
+
+**4. Ajuste o tamanho dos balões, do logo e do saldo de Bells** e copie o resultado:
+
+```
+docker exec fallenleaf python3 /repo/ferramentas/mkmod.py /repo/jogo 0.6 0.6
+docker cp fallenleaf:/work/FallenLeaf.nro jogo/
+```
+
+O passo 4 cria a pasta `jogo/mods`, feita com arquivos da sua cópia. Não a compartilhe.
+
+> [!NOTE]
+> **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), e a ferramenta que os gera ainda não está pronta para publicação. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
+
+Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do Rust podem exigir ajustes no `patches/libc-newlib.patch`.
+
+### O que há em cada pasta
+
+| Pasta | Conteúdo |
+|---|---|
+| `src` | Launcher, controles, segunda tela, câmeras, som e a parte em C que conversa com o Switch |
+| `gl` | Renderizador em OpenGL e leitura do jogo pelo cartão |
+| `patches` | Mudanças no zakuro e na libc do Rust |
+| `scripts` | Montagem em três passos |
+| `ferramentas` | Extração da atualização e ajuste dos layouts |
+
+### Instalando no Switch
+
+1. Crie a pasta `/switch/acnl/` no cartão.
+2. Copie para ela o `FallenLeaf.nro`, o `game.cci`, o `update.cia` e a pasta `mods`.
+3. Abra o hbmenu **segurando R ao iniciar um jogo instalado**, ou use um atalho do Sphaira. Pelo Álbum não funciona, porque falta memória.
+4. Escolha **FallenLeaf**, crie um perfil e aperte **Jogar**.
+
+A primeira abertura demora mais, porque prepara os efeitos de imagem. As seguintes são mais rápidas.
+
+---
+
+## Desempenho
+
+O jogo roda na velocidade original, sem aumentar o clock do processador.
+
+| Modo | Escala | Placa de vídeo |
+|---|---|---|
+| Na base | 4x em 1080p (ou 3x) | Velocidade padrão do sistema |
+| Portátil: Econômico | 2x | 307 MHz |
+| Portátil: Equilibrado | 3x | 384 MHz |
+| Portátil: Máximo | 3x | 460 MHz |
+
+Em uma sessão de 1 h 50 min na base, em 4x, a média foi de **59,7 fps**. No portátil, em 3x a 460 MHz, a vila mais pesada ficou em 60 fps. Esses números são de versões de teste anteriores à v0.1; o perfil Equilibrado ainda não foi medido.
+
+Para trocar o perfil, use L/R no launcher. Durante o jogo, segure o analógico esquerdo e aperte o direcional.
+
+---
+
+## Controles
+
+Os botões principais funcionam como no 3DS. Os atalhos do port são:
+
+| Botão | Ação |
+|---|---|
+| X | Inventário |
+| L / R, com o menu aberto | Troca entre inventário, designs e enciclopédia |
+| − | Chat, com o teclado do Switch |
+| Clique no analógico direito | Liga e desliga o minimapa |
+| Analógico direito apertado por 1 segundo | Mapa em tela cheia |
+| Direcional ↑ (segurar, na vila) | Troca a câmera |
+| Analógico direito, na câmera livre | Gira a câmera |
+| L + R | Tira uma foto |
+| Analógico esquerdo apertado + direcional | Troca o perfil no portátil, ou 3x/4x na base |
+| Analógico esquerdo apertado + L / R | Guarda o estado / volta a ele |
+| + e − por 1 segundo | Volta ao launcher |
+
+> [!CAUTION]
+> Voltar ao launcher descarta o que não foi salvo **no jogo**. Salve antes.
+
+---
+
+## O que ainda falta
+
+- Confirmar a leitura de **amiibo** e a **sala local** no console. As duas estão escritas, mas ainda não foram testadas.
+- Medir a câmera livre em 4x por mais tempo.
+- Publicar a ferramenta que gera os retratos e os dados do assistente de cidade.
+- Transformar a montagem em um processo simples.
+
+---
+
+## Problemas comuns
+
+**O FallenLeaf fecha ao abrir ou avisa que falta memória.**
+Ele foi aberto pelo Álbum. Abra o hbmenu segurando R ao iniciar um jogo.
+
+**O launcher abriu sem retratos ou sem o assistente de cidade.**
+Faltaram os arquivos da pasta `dados` na montagem. O jogo funciona normalmente sem eles.
+
+**O jogo não carregou.**
+Confira os nomes `game.cci` e `update.cia`, a pasta `/switch/acnl/` e se os dois estão descriptografados.
+
+**Ficou lento no portátil.**
+Troque para o perfil Máximo, que usa mais placa de vídeo. Se quiser menos calor e mais bateria, use o Econômico.
+
+**Como mudo o idioma?**
+No alto do launcher, aperte o botão com o nome do idioma. A escolha fica guardada.
+
+**O botão Atualizações diz que não há repositório.**
+Crie o arquivo `atualizacoes.txt` em `/switch/acnl/` com uma única linha: `defaultdotcfg/FallenLeaf`.
+
+**Onde estão meus saves?**
+O perfil 1 fica em `/switch/acnl/user/`, os outros em `/switch/acnl/perfis/` e as cópias em `/switch/acnl/backups/`.
+
+**Quero relatar um erro.**
+Abra uma *issue* contando o que você fazia e anexe o `/switch/acnl/log.txt`. Se já tiver aberto o FallenLeaf de novo depois do erro, anexe o `log_anterior.txt`.
+
+---
+
+## Agradecimentos
+
+- **[Lucas4411](https://github.com/Lucas4411)**, pelo [ACNL-Recomp](https://github.com/Lucas4411/ACNL-Recomp), que deu origem à ideia deste port
+- **[fearkov](https://github.com/fearkov)**, pelo [3dsrecomp](https://github.com/fearkov/3dsrecomp) e pelo [zakuro](https://github.com/fearkov/zakuro)
+- **[devkitPro](https://devkitpro.org/)** e **libnx**, pelas ferramentas de desenvolvimento para o Switch
+- **Mesa e nouveau**, pelo driver de vídeo
+
+---
+
+## Licença
+
+O código do FallenLeaf usa a [licença MIT](LICENSE). As partes que vêm do zakuro, em `gl` e `patches`, mantêm o aviso original em [`patches/LICENCA-zakuro.txt`](patches/LICENCA-zakuro.txt).
+
+A licença cobre só o código deste repositório. Ela não vale para o jogo, para os arquivos extraídos dele nem para as marcas da Nintendo.
+
+*Animal Crossing é marca da Nintendo. Este é um projeto de fãs, sem fins lucrativos e sem ligação com a Nintendo, e não inclui nenhum arquivo do jogo.*

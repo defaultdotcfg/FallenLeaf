@@ -1,0 +1,22 @@
+[package]
+name = "acnl-nx"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+zakuro-core = { path = "/work/zakuro/crates/zakuro-core" }
+zakuro-fs = { path = "/work/zakuro/crates/zakuro-fs" }
+log = "0.4"
+png = "0.18"
+ab_glyph = "0.2"
+glow = "0.16"
+zakuro-gpu = { path = "/work/zakuro/crates/zakuro-gpu", default-features = false, features = ["opengl"] }
+zakuro-cpu = { path = "/work/zakuro/crates/zakuro-cpu" }
+recomp-abi = { git = "https://github.com/fearkov/3dsrecomp" }
+zakuro-common = { path = "/work/zakuro/crates/zakuro-common" }
+
+[profile.release]
+panic = "abort"
+
+[workspace]

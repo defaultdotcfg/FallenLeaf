@@ -1,0 +1,7 @@
+{ "arch":"aarch64","data-layout":"e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+"llvm-target":"aarch64-unknown-none","os":"horizon","env":"newlib","vendor":"nintendo","target-family":["unix"],
+"target-pointer-width":64,"max-atomic-width":128,"features":"+v8a,+neon,+crc","panic-strategy":"abort",
+"relocation-model":"pic","position-independent-executables":true,"has-thread-local":false,
+"linker":"aarch64-none-elf-gcc","linker-flavor":"gnu-cc",
+"pre-link-args":{"gnu-cc":["-specs=/opt/devkitpro/libnx/switch.specs","-mtune=cortex-a57","-mtp=soft","-fPIE","-Wl,--allow-multiple-definition"]},
+"late-link-args":{"gnu-cc":["-L/opt/devkitpro/libnx/lib","-Wl,--start-group","-lnx","-lc","-lgcc","-lm","-lsysbase","-Wl,--end-group"]} }

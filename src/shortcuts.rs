@@ -1,0 +1,251 @@
+//! buttons for what the bottom screen only has as icons: a press is turned into a tap when the menu is recognized
+//! the screen is only looked at when one of these buttons goes down, otherwise the title gets the button as it is
+
+const L: u64 = 1 << 6;
+const R: u64 = 1 << 7;
+const ZL: u64 = 1 << 8;
+const ZR: u64 = 1 << 9;
+const PLUS: u64 = 1 << 10;
+const MINUS: u64 = 1 << 11;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Map,
+    /// the map w/ the list of residents and buildings open
+    Legend,
+    /// the tabs and the chat's icon w/ anything between them, or nothing: the street's map, indoors
+    Bare,
+    Chat,
+    Pockets,
+    Designs,
+    Catalog,
+}
+
+type Point = (usize, usize, u32);
+
+/// all but `spare` of the points are within `near` of their colour (0xRRGGBB)
+fn matches(pixels: &[u8], points: &[Point], near: u8, spare: usize) -> bool {
+    let off = points.iter().filter(|&&(x, y, colour)| {
+        let at = (y * 320 + x) * 4;
+        let want = [(colour >> 16) as u8, (colour >> 8) as u8, colour as u8];
+        (0..3).any(|i| pixels[at + i].abs_diff(want[i]) > near)
+    });
+    off.count() <= spare
+}
+
+/// which menu a 320x240 RGBA bottom screen shows, none when unsure
+pub fn menu(pixels: &[u8]) -> Option<Menu> {
+    if pixels.len() < 320 * 240 * 4 {
+        return None;
+    }
+    let is = |points: &[Point], near, spare| matches(pixels, points, near, spare);
+    if is(&[(20, 223, 0x9CEFEF), (100, 223, 0x9CEFEF), (3, 130, 0xDEA252), (316, 130, 0xA56D31)], 32, 0) {
+        return Some(Menu::Chat);
+    }
+    // the three tabs along the top. On the first days the cloth is still where the last two will be
+    let tab = |x: usize, colour: u32| is(&[(x, 8, colour)], 32, 0) || check(&pixels[(8 * 320 + x) * 4..]);
+    if !is(&[(10, 8, 0x7BDB00)], 32, 0) || !tab(62, 0xFF69CE) || !tab(112, 0x6365FF) {
+        return None;
+    }
+    // the orange button that closes a menu
+    if is(&[(310, 8, 0xFFA663)], 32, 0) {
+        if is(&[(4, 100, 0x31AE42), (3, 130, 0x31AE42), (316, 130, 0x29AE39), (4, 200, 0x21A030)], 44, 1) {
+            return Some(Menu::Pockets);
+        }
+        if is(&[(4, 100, 0xFF75A5), (3, 130, 0xF769BD), (316, 130, 0xF76DB5), (4, 200, 0xFF7DB5)], 48, 1) {
+            return Some(Menu::Designs);
+        }
+        // the band under the three kinds, the grid slides w/ the page
+        if is(&[(3, 60, 0x6BCFFF), (3, 66, 0x4A92EF), (100, 60, 0x6BCFFF), (40, 68, 0x4A92EF)], 32, 0) {
+            return Some(Menu::Catalog);
+        }
+        return None;
+    }
+    // a name's letters may lie under one of them
+    if is(&[(308, 60, 0xFFAE18), (308, 190, 0xFFBA29), (262, 60, 0xEFDFCE), (197, 60, 0xEFDFCE)], 32, 1) {
+        return Some(Menu::Legend);
+    }
+    if is(&[(262, 60, 0xFFAE18), (262, 180, 0xFFA618), (308, 60, 0xF7DF94)], 32, 0) {
+        return Some(Menu::Map);
+    }
+    is(&[(160, 221, 0x088E42), (160, 230, 0x088E42)], 32, 0).then_some(Menu::Bare)
+}
+
+/// the yellow check behind the dialogs and the menus
+pub fn check(pixel: &[u8]) -> bool {
+    let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
+    r >= 232 && (180..=245).contains(&g) && (90..=205).contains(&b) && r >= g && (25..=115).contains(&g.saturating_sub(b))
+}
+
+/// the plaid of the title's own dialogs, in colours that change all the time: the same again every 68 pixels once it's
+/// blurred a bit. The version's written over its first rows
+fn plaid(pixels: &[u8]) -> bool {
+    const AGAIN: usize = 68 / 4;
+    let (mut low, mut high) = ([u32::MAX; 3], [0; 3]);
+    for y in (28..=232).step_by(8) {
+        // 4x8 pixels each, two side by side make a spot
+        let mut sums = [[0u32; 3]; 80];
+        for row in y..y + 8 {
+            for (x, pixel) in pixels[row * 320 * 4..][..320 * 4].chunks_exact(4).enumerate() {
+                (0..3).for_each(|i| sums[x / 4][i] += pixel[i] as u32);
+            }
+        }
+        let spot = |n: usize, i: usize| (sums[n][i] + sums[n + 1][i]) / 64;
+        for n in 0..79 {
+            for i in 0..3 {
+                if n + AGAIN < 79 && spot(n, i).abs_diff(spot(n + AGAIN, i)) > 13 {
+                    return false;
+                }
+                (low[i], high[i]) = (low[i].min(spot(n, i)), high[i].max(spot(n, i)));
+            }
+        }
+    }
+    (0..3).any(|i| high[i] - low[i] > 24)
+}
+
+/// whether a bottom screen has nothing on it: one colour all over, or only the cloth behind the dialogs
+pub fn blank(pixels: &[u8]) -> bool {
+    if pixels.len() < 320 * 240 * 4 {
+        return false;
+    }
+    let (mut flat, mut cloth) = (true, true);
+    for y in (1..240).step_by(3) {
+        for x in (1..320).step_by(3) {
+            let at = (y * 320 + x) * 4;
+            flat &= (0..3).all(|i| pixels[at + i].abs_diff(pixels[(320 + 1) * 4 + i]) <= 8);
+            cloth &= check(&pixels[at..]);
+        }
+    }
+    flat || cloth || plaid(pixels)
+}
+
+/// where to tap for a button on a menu
+pub fn tap(menu: Menu, button: u64) -> Option<(u16, u16)> {
+    use Menu::*;
+    // the tabs, left to right
+    let tab = |n: i32| (28 + 50 * n.rem_euclid(3) as u16, 10);
+    let at = match menu {
+        Pockets => 0,
+        Designs => 1,
+        _ => 2,
+    };
+    match (menu, button) {
+        (Map, ZL) => Some((266, 122)),
+        (Legend, ZL) => Some((307, 122)),
+        (Map | Legend | Bare, MINUS) => Some((160, 228)),
+        (Chat, ZR) => Some((60, 223)),
+        (Pockets | Designs | Catalog, L) => Some(tab(at - 1)),
+        (Pockets | Designs | Catalog, R) => Some(tab(at + 1)),
+        // the catalog's pages, the pad already goes thru its three kinds
+        (Catalog, ZL) => Some((36, 217)),
+        (Catalog, ZR) => Some((284, 217)),
+        _ => None,
+    }
+}
+
+/// how long a tap lasts, the title reads the screen every other frame
+const FRAMES: u32 = 4;
+
+#[derive(Default)]
+pub struct Shortcuts {
+    before: u64,
+    /// buttons turned into a tap, kept from the title till let go
+    taken: u64,
+    tapping: Option<((u16, u16), u32)>,
+    /// where to tap once − is let go: w/ + it leaves the port
+    minus: Option<(u16, u16)>,
+}
+
+impl Shortcuts {
+    /// what's held and, during a tap, where. `bottom` reads the screen, only called on a press that may need it
+    pub fn step(&mut self, held: u64, bottom: impl FnOnce() -> Vec<u8>) -> (u64, Option<(u16, u16)>) {
+        let pressed = held & !self.before & (L | R | ZL | ZR | MINUS);
+        self.before = held;
+        self.taken &= held;
+        if held & PLUS != 0 {
+            self.minus = None;
+        }
+        if held & MINUS == 0 && self.tapping.is_none() {
+            self.tapping = self.minus.take().map(|at| (at, FRAMES));
+        }
+        if pressed != 0 && self.tapping.is_none() {
+            let button = pressed & pressed.wrapping_neg();
+            if let Some(at) = menu(&bottom()).and_then(|menu| tap(menu, button)) {
+                self.taken |= button;
+                match button {
+                    MINUS => self.minus = Some(at).filter(|_| held & PLUS == 0),
+                    _ => self.tapping = Some((at, FRAMES)),
+                }
+            }
+        }
+        let touch = self.tapping.map(|(at, _)| at);
+        self.tapping = self.tapping.and_then(|(at, left)| (left > 1).then(|| (at, left - 1)));
+        (held & !self.taken, touch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// every screen captured from the title, by name, told apart
+    #[test]
+    fn the_captured_screens_are_told_apart() {
+        let Ok(list) = std::env::var("SCREENS") else { return };
+        let mut wrong = 0;
+        for entry in list.split_whitespace() {
+            let (path, want) = entry.split_once('=').unwrap();
+            let got = format!("{:?}", menu(&std::fs::read(path).unwrap()[400 * 240 * 4..]));
+            if got != want {
+                println!("{path}: {got}, not {want}");
+                wrong += 1;
+            }
+        }
+        println!("{} screens, {wrong} wrong", list.split_whitespace().count());
+        assert_eq!(wrong, 0);
+    }
+
+    /// the captured screens w/ nothing on them, and no other
+    #[test]
+    fn the_empty_screens_are_found() {
+        let Ok(list) = std::env::var("SCREENS") else { return };
+        for entry in list.split_whitespace() {
+            let (path, _) = entry.split_once('=').unwrap();
+            if blank(&std::fs::read(path).unwrap()[400 * 240 * 4..]) {
+                println!("vazia {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_taps_and_is_kept_from_the_title_till_let_go() {
+        let mut shortcuts = Shortcuts::default();
+        // an unknown screen: the button goes thru
+        assert_eq!(shortcuts.step(R, || vec![0; 320 * 240 * 4]), (R, None));
+        assert_eq!(shortcuts.step(0, || unreachable!()), (0, None));
+        // other buttons never look at the screen
+        assert_eq!(shortcuts.step(1, || unreachable!()), (1, None));
+    }
+
+    /// the tabs and the chat's icon alone, like indoors
+    fn indoors() -> Vec<u8> {
+        let mut out = vec![0; 320 * 240 * 4];
+        for (x, y, c) in [(10, 8, 0x7BDB00u32), (62, 8, 0xFF69CE), (112, 8, 0x6365FF), (160, 221, 0x088E42), (160, 230, 0x088E42)] {
+            out[(y * 320 + x) * 4..][..3].copy_from_slice(&c.to_be_bytes()[1..]);
+        }
+        out
+    }
+
+    #[test]
+    fn minus_let_go_is_the_chat_unless_plus_went_down_w_it() {
+        let mut shortcuts = Shortcuts::default();
+        assert_eq!(shortcuts.step(MINUS, indoors), (0, None));
+        assert_eq!(shortcuts.step(0, || unreachable!()), (0, Some((160, 228))));
+        (0..FRAMES).for_each(|_| drop(shortcuts.step(0, || unreachable!())));
+        assert_eq!(shortcuts.step(MINUS, indoors), (0, None));
+        assert_eq!(shortcuts.step(MINUS | PLUS, || unreachable!()), (PLUS, None));
+        assert_eq!(shortcuts.step(0, || unreachable!()), (0, None));
+        // on any other screen it's the title's
+        assert_eq!(shortcuts.step(MINUS, || vec![0; 320 * 240 * 4]), (MINUS, None));
+    }
+}

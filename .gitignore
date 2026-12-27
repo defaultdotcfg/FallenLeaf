@@ -1,0 +1,19 @@
+# nada do jogo entra no repositório
+*.nro
+*.nsp
+*.cci
+*.3ds
+*.cia
+*.cxi
+*.bin
+*.dat
+*.a
+*.o
+*.so
+*.elf
+/mods/
+/dados/*
+!/dados/LEIA-ME.md
+/jogo/
+target/
+log*.txt

@@ -1,0 +1,43 @@
+--- a/src/unix/newlib/mod.rs
++++ b/src/unix/newlib/mod.rs
+@@ -1,7 +1,14 @@
+ use crate::prelude::*;
+ 
+-pub type blkcnt_t = i32;
+-pub type blksize_t = i32;
++cfg_if! {
++    if #[cfg(all(target_arch = "aarch64", target_os = "horizon"))] {
++        pub type blkcnt_t = i64;
++        pub type blksize_t = i64;
++    } else {
++        pub type blkcnt_t = i32;
++        pub type blksize_t = i32;
++    }
++}
+ 
+ cfg_if! {
+     if #[cfg(target_os = "rtems")] {
+@@ -12,7 +19,7 @@
+ }
+ 
+ cfg_if! {
+-    if #[cfg(any(target_os = "espidf", target_os = "vita"))] {
++    if #[cfg(any(target_os = "espidf", target_os = "vita", all(target_arch = "aarch64", target_os = "horizon")))] {
+         pub type dev_t = c_short;
+         pub type ino_t = c_ushort;
+         pub type off_t = c_long;
+@@ -57,7 +64,13 @@
+ 
+ pub type socklen_t = u32;
+ pub type speed_t = u32;
+-pub type suseconds_t = i32;
++cfg_if! {
++    if #[cfg(all(target_arch = "aarch64", target_os = "horizon"))] {
++        pub type suseconds_t = i64;
++    } else {
++        pub type suseconds_t = i32;
++    }
++}
+ cfg_if! {
+     if #[cfg(target_os = "espidf")] {
+         pub type tcflag_t = u16;
