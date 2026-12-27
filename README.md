@@ -27,6 +27,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 ## Índice
 
 - [Recursos](#recursos)
+- [Launcher](#launcher)
 - [Jogando](#jogando)
   - [O que você precisa](#o-que-você-precisa)
   - [Arquivos compatíveis](#arquivos-compatíveis)
@@ -54,6 +55,20 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 - **Assistente de cidade nova:** escolha nome, aniversário, mapa, lugar da barraca e os cinco primeiros vizinhos.
 - **Fotos em PNG**, salvas na pasta do jogo.
 - **Leitura de cartões amiibo pelo Switch**, testado no Joy Con e Pro Controller.
+
+---
+
+## Launcher
+
+<p align="center">
+  <img src="assets/launcher/inicio.png" width="800" alt="Tela inicial do launcher, com dois perfis, o botão Jogar e as opções de visual e backup">
+</p>
+
+| Criar um perfil | Restaurar um backup |
+|---|---|
+| <img src="assets/launcher/novo-perfil.png" width="400" alt="Tela que pergunta como começar: montar a cidade no launcher ou começar do jeito do jogo"> | <img src="assets/launcher/backups.png" width="400" alt="Lista de backups com data, personagem e motivo"> |
+
+Os perfis das imagens são de exemplo. O `?` aparece no lugar do retrato do personagem, que é gerado a partir da sua cópia do jogo e por isso não é mostrado aqui.
 
 ---
 
