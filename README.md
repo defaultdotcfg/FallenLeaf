@@ -52,6 +52,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 - **Editor de personagem:** penteado, rosto, cores e roupas iniciais.
 - **Assistente de cidade nova:** escolha nome, aniversário, mapa, lugar da barraca e os cinco primeiros vizinhos.
 - **Fotos em PNG**, salvas na pasta do jogo.
+- **Leitura de cartões amiibo pelo Switch**, testado no Joy Con e Pro Controller.
 
 ---
 
@@ -176,10 +177,8 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 
 ## O que ainda falta
 
-- Confirmar a leitura de **amiibo** e a **sala local** no console. As duas estão escritas, mas ainda não foram testadas.
+- Confirmar se a **sala local** no console funciona. A função foi escrita, mas ainda não foi testada.
 - Medir a câmera livre em 4x por mais tempo.
-- Publicar a ferramenta que gera os retratos e os dados do assistente de cidade.
-- Transformar a montagem em um processo simples.
 
 ---
 
