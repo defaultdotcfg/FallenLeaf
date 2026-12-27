@@ -72,6 +72,9 @@ Este projeto não fornece esses arquivos e não ajuda a encontrá-los.
 
 ### Arquivos compatíveis
 
+> [!IMPORTANT]
+> **Os dois arquivos precisam estar descriptografados.** O FallenLeaf não abre arquivos criptografados e não faz a descriptografia.
+
 O port foi feito para **uma versão específica** do jogo e da atualização. Confira se os seus arquivos são estes:
 
 | | Jogo base | Atualização |
@@ -85,7 +88,7 @@ O port foi feito para **uma versão específica** do jogo e da atualização. Co
 | **Nome do arquivo** | `game.cci` | `update.cia` |
 | **Tamanho aproximado** | 776 MB | 276 MB |
 
-- **Os dois arquivos são obrigatórios** e precisam estar descriptografados. Um arquivo ainda criptografado não abre.
+- **Os dois arquivos são obrigatórios.**
 - **Só mudar a extensão não funciona:** o jogo base precisa ser convertido de verdade para `.cci`.
 - **A atualização pode aparecer como 6.0.0** (`v6144`) depois de descriptografada. É normal: algumas ferramentas regravam só o número principal da versão.
 - **Outras versões não são compatíveis**, como a europeia, a japonesa, a coreana e a edição *Welcome amiibo* vendida como jogo completo. O código delas é diferente.
