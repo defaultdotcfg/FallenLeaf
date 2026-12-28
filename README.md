@@ -192,14 +192,19 @@ A primeira abertura demora mais, porque prepara os efeitos de imagem. As seguint
 
 O jogo roda na velocidade original, sem aumentar o clock do processador.
 
-| Modo | Escala | Placa de vídeo |
-|---|---|---|
-| Na base | 4x em 1080p (ou 3x) | Velocidade padrão do sistema |
-| Portátil: Econômico | 2x | 307 MHz |
-| Portátil: Equilibrado | 3x | 384 MHz |
-| Portátil: Máximo | 3x | 460 MHz |
+| Modo | Escala | Placa de vídeo | FPS médio |
+|---|---|---|---|
+| Na base | 4x em 1080p | Velocidade padrão do sistema (768 MHz) | **59,7** |
+| Na base | 3x | Velocidade padrão do sistema (768 MHz) | **60** |
+| Portátil: Econômico | 2x | 307 MHz | Ainda não medido¹ |
+| Portátil: Equilibrado | 3x | 384 MHz | Ainda não medido |
+| Portátil: Máximo | 3x | 460 MHz | **59,8** (pior trecho: 51,6) |
 
-Em uma sessão de 1 h 50 min na base, em 4x, a média foi de **59,7 fps**. No portátil, em 3x a 460 MHz, a vila mais pesada ficou em 60 fps. Esses números são de versões de teste anteriores à v0.1; o perfil Equilibrado ainda não foi medido.
+Os testes foram realizados no modelo **Nintendo Switch V2 (HAC-001(-01))**. Não sei dizer como será a performance no modelo V1.
+
+¹ Em um trecho curto a 307 MHz, mas em 3x, a média foi de 54,5 fps. O perfil usa 2x, que é mais leve.
+
+O limite do jogo é de 60 fps. Os números são de versões de teste anteriores à v0.1.
 
 Para trocar o perfil, use L/R no launcher. Durante o jogo, segure o analógico esquerdo e aperte o direcional.
 
