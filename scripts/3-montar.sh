@@ -14,6 +14,7 @@ aarch64-none-elf-gcc $ARCH -O2 -D__SWITCH__ -I$DEVKITPRO/libnx/include -I$DEVKIT
 aarch64-none-elf-gcc $ARCH -O2 -D__SWITCH__ -I$DEVKITPRO/libnx/include -c "$R/src/gpumem.c" -o /work/gpumem.o || exit 1
 aarch64-none-elf-gcc $ARCH -O2 -D__SWITCH__ -I$DEVKITPRO/libnx/include -DDRIVER="\"$(sha256sum $DEVKITPRO/portlibs/switch/lib/libEGL.a | cut -c1-8)\"" -c "$R/src/codes.c" -o /work/codes.o || exit 1
 aarch64-none-elf-gcc $ARCH -O2 -Wall -D__SWITCH__ -I$DEVKITPRO/libnx/include -I$DEVKITPRO/portlibs/switch/include -c "$R/src/cores.c" -o /work/cores.o || exit 1
+aarch64-none-elf-gcc $ARCH -O2 -Wall -D__SWITCH__ -I$DEVKITPRO/libnx/include -c "$R/src/black.c" -o /work/black.o || exit 1
 # the two functions codes.c names, seen from outside their file
 (cd /work && aarch64-none-elf-ar x $DEVKITPRO/portlibs/switch/lib/libEGL.a codegen_nv50_ir_emit_gm107.cpp.o && aarch64-none-elf-objcopy --globalize-symbol=_ZN7nv50_irL11interpApplyEPKNS_10FixupEntryEPjRKNS_9FixupDataE --globalize-symbol=_ZN7nv50_irL8selpFlipEPKNS_10FixupEntryEPjRKNS_9FixupDataE codegen_nv50_ir_emit_gm107.cpp.o emit_gm107.o) || exit 1
 # the driver's hook for its own thread, told from others by cores.c
@@ -30,7 +31,7 @@ grep -A8 '^error' /work/app.log | grep -v '"aarch64' | head -30 | cut -c1-300
 f=target/aarch64-switch-horizon/release/acnl-nx
 if [ -f $f ]; then
   export PATH=$PATH:$DEVKITPRO/tools/bin
-  nacptool --create "FallenLeaf" "local" "v$(grep -o 'VERSION: &str = "[^"]*' "$R/src/main.rs" | cut -d'"' -f2)" /work/acnl.nacp && elf2nro $f /work/FallenLeaf.nro --nacp=/work/acnl.nacp --icon="$R/src/icon.jpg"
+  nacptool --create "FallenLeaf" "defaultdotcfg" "v$(grep -o 'VERSION: &str = "[^"]*' "$R/src/main.rs" | cut -d'"' -f2)" /work/acnl.nacp && elf2nro $f /work/FallenLeaf.nro --nacp=/work/acnl.nacp --icon="$R/src/icon.jpg"
   ls -l /work/FallenLeaf.nro
   echo "game functions linked: $(aarch64-none-elf-nm $f | grep -cE ' [tT] (m0[0-9]{2}_)?f_[0-9A-F]+')"
   echo "tpidr_el0: $(aarch64-none-elf-objdump -d $f | grep -c tpidr_el0)"

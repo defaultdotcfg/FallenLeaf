@@ -26,6 +26,7 @@ const PROGRAM_ID: u64 = 0x0004_0000_0008_6300;
 mod calls;
 mod camera;
 mod canvas;
+mod given;
 mod hold;
 mod home;
 mod input;
@@ -70,6 +71,8 @@ extern "C" {
     fn nx_again() -> i32;
     fn nx_close();
     fn nx_net_leave();
+    fn nx_net_enough();
+    fn nx_net_ways() -> i32;
     fn nx_append_end();
     fn nx_gl_start();
     fn nx_gl_proc(name: *const std::ffi::c_char) -> *const c_void;
@@ -157,7 +160,16 @@ fn codes_line() -> String {
 }
 
 /// writes a line to the screen and to the log on the card
+/// a line for the log. While the game runs another thread writes it: the card has whoever opens a file wait for as long
+/// as the title's own files are being read, 9 s once
 fn say(line: &str) {
+    match RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        true => later(&[line.to_owned()]),
+        false => say_now(line),
+    }
+}
+
+fn say_now(line: &str) {
     // the card first: it is what is left when the screen part fails
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{DIR}/log.txt")) {
         let _ = writeln!(f, "{line}");
@@ -180,6 +192,30 @@ fn later(lines: &[String]) {
     unsafe { nx_append(file.as_ptr(), text.as_ptr(), text.len()) }
 }
 
+/// the title's layouts as the port wants them go to the card the first time, a folder that's there already stays as it is
+fn own_mods() -> std::io::Result<()> {
+    let (place, mut left) = (format!("{DIR}/mods/{PROGRAM_ID:016X}"), given::mods());
+    if left.is_empty() || std::path::Path::new(&place).exists() {
+        return Ok(());
+    }
+    let making = format!("{DIR}/mods/novos");
+    let _ = std::fs::remove_dir_all(&making);
+    let mut count = 0;
+    while let Some((&size, rest)) = left.split_first() {
+        let (name, rest) = rest.split_at(size as usize);
+        let (size, rest) = rest.split_at(4);
+        let (file, rest) = rest.split_at(u32::from_le_bytes(size.try_into().unwrap()) as usize);
+        let to = format!("{making}/romfs/{}", String::from_utf8_lossy(name));
+        std::fs::create_dir_all(to.rsplit_once('/').unwrap().0)?;
+        std::fs::write(to, file)?;
+        (left, count) = (rest, count + 1);
+    }
+    // all of them or none, for a card taken out halfway
+    std::fs::rename(&making, &place)?;
+    say(&format!("mods criados: {count} arquivos"));
+    Ok(())
+}
+
 /// set once the game runs: the log no longer holds it up
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -194,7 +230,7 @@ impl log::Log for Logger {
             let line = format!("[{} {:.1}s] {}", r.level(), START.get_or_init(Instant::now).elapsed().as_secs_f32(), r.args());
             match RUNNING.load(std::sync::atomic::Ordering::Relaxed) && r.level() > log::Level::Error {
                 true => later(&[line]),
-                false => say(&line),
+                false => say_now(&line),
             }
         }
     }
@@ -277,6 +313,8 @@ struct Closing;
 
 impl Drop for Closing {
     fn drop(&mut self) {
+        // SAFETY: a plain call
+        unsafe { nx_net_enough() }
         zakuro_fs::image::finish();
         let all = std::mem::take(&mut *ASIDE.lock().unwrap_or_else(|held| held.into_inner()));
         all.into_iter().for_each(|thread| drop(thread.join()));
@@ -300,9 +338,9 @@ fn room() -> Option<Result<Polled<Net>, String>> {
     let port = port.parse().unwrap_or(zakuro_core::room::DEFAULT_PORT);
     let target = std::ffi::CString::new(ip).ok()?;
     // SAFETY: a nul terminated string
-    let socket = unsafe { nx_net_connect(target.as_ptr(), port as i32) };
+    let (asked, socket) = (Instant::now(), unsafe { nx_net_connect(target.as_ptr(), port as i32) });
     if socket < 0 {
-        return Some(Err(format!("nao consegui conectar em {ip}:{port} (erro {})", -socket)));
+        return Some(Err(format!("nao consegui conectar em {ip}:{port} (erro {}, {:.1?}, modos {})", -socket, asked.elapsed(), unsafe { nx_net_ways() })));
     }
     Some(Polled::join(Net(socket), "Switch", password, || std::thread::sleep(Duration::from_millis(10))).map_err(|error| error.to_string()))
 }
@@ -457,6 +495,9 @@ fn run() {
     // SAFETY: plain calls
     unsafe { nx_loading(1) }
     zakuro_fs::image::HOLD.store(true, std::sync::atomic::Ordering::Release);
+    if let Err(error) = own_mods() {
+        say(&format!("mods: {error}"));
+    }
     let _ = zakuro_fs::image::READER_STARTS.set(|| unsafe { nx_reader_core() });
     let _ = zakuro_fs::image::FIRST.set(first_pieces);
     // the computer may be off, nothing waits for its answer
@@ -537,11 +578,13 @@ fn run() {
     }
     say(&system.gpu.set_gl_shader_cache(setups.into()));
     say(&codes_line());
+    // each step up to the first frame timed: 7 to 15 s went by there on the console and no line said where
+    let mut steps = vec![("efeitos", opened.elapsed())];
     // SAFETY: a plain call
     unsafe { nx_loading(0) }
-    zakuro_fs::image::HOLD.store(false, std::sync::atomic::Ordering::Release);
+    steps.push(("relogio", opened.elapsed()));
     say(&format!("pronto para o primeiro quadro em {:.1?}", opened.elapsed()));
-    RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
+    steps.push(("registro", opened.elapsed()));
     let mut sound = match sound::Sound::open(zakuro_core::AUDIO_SAMPLE_RATE) {
         Ok(sound) => Some(sound),
         Err(error) => {
@@ -549,6 +592,7 @@ fn run() {
             None
         }
     };
+    steps.push(("som", opened.elapsed()));
     let run = Instant::now();
     let (mut block, mut counted, mut ran) = (Instant::now(), 0u32, 0u32);
     let (mut emulating, mut showing) = (0.0, 0.0);
@@ -618,8 +662,16 @@ fn run() {
     }
     let size = window_size();
     say(&format!("janela {}x{}, escala {}x, perfil do portatil {}, base em {}x", size[0], size[1], sized(&modes, docked), modes.mode().key, modes.dock));
+    steps.push(("ajustes", opened.elapsed()));
+    // only now, w/ all of our own files done: from here on the title's are read, and the card is slow for anyone else
+    RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
+    zakuro_fs::image::HOLD.store(false, std::sync::atomic::Ordering::Release);
     for frame in 1u32.. {
         let started = Instant::now();
+        if frame == 2 {
+            steps.push(("primeiro quadro", opened.elapsed()));
+            say(&format!("passos da abertura: {}", steps.iter().map(|(name, at)| format!("{name} ate {:.2}s", at.as_secs_f64())).collect::<Vec<_>>().join(", ")));
+        }
         if unsafe { nx_alive() } == 0 {
             break;
         }
@@ -1006,7 +1058,7 @@ fn run() {
                 format!("outro nucleo: {} KiB de comandos nele, {} KiB feitos aqui, {} esperas, {:.2}s de trabalho ({:.1} ms de processador por quadro)", handed[0] >> 10, handed[1] >> 10, handed[2], handed[3] as f64 / 1000.0, f64::from(handed[3]) / f64::from(counted.max(1))),
             ];
             match ended {
-                true => lines.iter().for_each(|line| say(line)),
+                true => lines.iter().for_each(|line| say_now(line)),
                 false => later(&lines),
             }
             if frame == 300 {
@@ -1037,6 +1089,8 @@ fn run() {
         nx_speed_end();
     }
     let _ = std::fs::remove_file(format!("{DIR}/nucleo.busy"));
+    // left on purpose: what was loaded isn't to blame, even when it was too soon to tell
+    let _ = std::fs::remove_file(format!("{DIR}/shaders.busy"));
     say(&format!("TOTAL: {ran} quadros em {secs:.1} s, media {:.1} fps", ran as f64 / secs));
     memory("no fim");
     if !system.fatal_errors.is_empty() {

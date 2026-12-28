@@ -17,7 +17,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 > **Nenhum arquivo do jogo é distribuído aqui, nem o `FallenLeaf.nro` pronto.** O executável contém o código do jogo recompilado, então cada pessoa precisa gerar o seu a partir da própria cópia.
 
 > [!NOTE]
-> Este é um projeto de fã, feito com ajuda de ferramentas de IA. A v0.1 é a primeira versão e ainda pode ter erros. Se encontrar algum, abra uma *issue*.
+> Este é um projeto de fã, feito com ajuda de ferramentas de IA. Ele ainda pode ter erros. Se encontrar algum, abra uma *issue*.
 
 **Plataforma testada:** Nintendo Switch desbloqueado, na base e no modo portátil.
 **Idioma do jogo:** o da sua cópia. O seletor de idioma muda só o launcher e os avisos do FallenLeaf.
@@ -110,24 +110,40 @@ O port foi feito para **uma versão específica** do jogo e da atualização. Co
 
 ### Gerando o executável
 
-O **Montador do FallenLeaf** vai fazer tudo por você: escolha os seus `game.cci` e `update.cia`, clique em **Montar** e receba a pasta pronta para copiar para o cartão. Ele terá duas versões:
+O **Montador do FallenLeaf** faz tudo por você: escolha os seus `game.cci` e `update.cia`, clique em **Montar o NRO** e receba o `FallenLeaf.nro` pronto para copiar para o cartão. Há duas versões, e o resultado é o mesmo:
 
-| Versão | Como usar | Para quem |
+| Versão | Como usar |
+|---|---|
+| **Navegador** (em breve) | Abra a página no Chrome ou no Edge, no computador. Não precisa instalar nada. |
+| **[Windows](https://github.com/defaultdotcfg/FallenLeaf/releases/latest/download/FallenLeaf-Montador.zip)** | Baixe o `.zip`, extraia a pasta inteira e abra o `FallenLeaf-Montador.exe`. |
+
+- **Os arquivos do jogo ficam no seu computador.** Nada deles é enviado para a internet.
+- **Se fechar no meio, dá para continuar:** escolha os mesmos arquivos de novo.
+- **O programa do Windows avisa quando há versão nova** e se atualiza sozinho pelo botão. A página está sempre na versão mais recente.
+
+#### Requisitos mínimos e tempo estimado
+
+| | Navegador | Programa do Windows |
 |---|---|---|
-| **Navegador** | Abra a página no Chrome ou no Edge, sem instalar nada. | Quem usa outro sistema ou não quer baixar um programa. |
-| **Windows** | Baixe e abra o programa. | Quem quer terminar mais rápido. |
+| **Sistema** | Chrome ou Edge atualizado, no computador | Windows 10 ou 11 de 64 bits |
+| **Processador** | 4 núcleos | 4 núcleos |
+| **Memória** | 8 GB | 8 GB |
+| **Espaço livre no disco** | 4 GB | 4 GB |
+| **Download** | 37 MB, feito pela própria página | 71 MB |
+| **Tempo com o mínimo** (estimativa) | 2 a 3 horas | 1 hora a 1 hora e meia |
+| **Tempo em um PC de 8 núcleos** (medido) | Cerca de 35 minutos | Cerca de 20 minutos |
 
-Nas duas, os arquivos do jogo ficam no seu computador: nada é enviado para a internet.
+Os tempos medidos são de um PC com Ryzen 7 5700 e 40 GB de memória. Os do mínimo são uma estimativa calculada a partir deles, e podem variar com o processador e com o que mais estiver aberto.
 
 > [!NOTE]
-> **O montador ainda está em desenvolvimento** e não está disponível para baixar. Quando ficar pronto, o link vai aparecer aqui e em [Releases](https://github.com/defaultdotcfg/FallenLeaf/releases). Até lá, só dá para montar pela linha de comando.
+> O programa não tem assinatura digital, então o Windows pode mostrar um aviso na primeira vez que ele for aberto.
 
 <details>
 <summary><b>Montar pela linha de comando (avançado)</b></summary>
 
 <br>
 
-Você vai precisar do [Docker](https://www.docker.com/), do Python 3 e do [3dsrecomp](https://github.com/fearkov/3dsrecomp). O devkitPro vem na imagem do Docker, e o Rust é instalado pelo primeiro script. Baixe este repositório e abra o terminal na pasta dele.
+Você vai precisar do [Docker](https://www.docker.com/), do Python 3 e do [3dsrecomp](https://github.com/fearkov/3dsrecomp), no commit `df82e6e`. O devkitPro vem na imagem do Docker, e o Rust é instalado pelo primeiro script. Baixe este repositório e abra o terminal na pasta dele.
 
 **1. Transforme o código do jogo em C.** Coloque `game.cci` e `update.cia` na pasta `jogo` e rode:
 
@@ -161,7 +177,7 @@ docker cp fallenleaf:/work/FallenLeaf.nro jogo/
 
 O passo 4 cria a pasta `jogo/mods`, feita com arquivos da sua cópia. Não a compartilhe.
 
-> **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), e a ferramenta que os gera ainda não está pronta para publicação. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
+> **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), que o montador gera sozinho. O código que faz isso está em `montador/retratos`. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
 
 Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do Rust podem exigir ajustes no `patches/libc-newlib.patch`.
 
@@ -176,11 +192,12 @@ Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do R
 | `patches` | Mudanças no zakuro e na libc do Rust |
 | `scripts` | Montagem em três passos |
 | `ferramentas` | Extração da atualização e ajuste dos layouts |
+| `montador` | O montador: página, programa do Windows, conversor e gerador de retratos |
 
 ### Instalando no Switch
 
 1. Crie a pasta `/switch/acnl/` no cartão.
-2. Copie para ela o `FallenLeaf.nro`, o `game.cci`, o `update.cia` e a pasta `mods`.
+2. Copie para ela o `FallenLeaf.nro`, o `game.cci` e o `update.cia`. Se você montou pela linha de comando, copie também a pasta `mods`; o NRO do montador a cria sozinho.
 3. Abra o hbmenu **segurando R ao iniciar um jogo instalado**, ou use um atalho do Sphaira. Pelo Álbum não funciona, porque falta memória.
 4. Escolha **FallenLeaf**, crie um perfil e aperte **Jogar**.
 
@@ -196,15 +213,15 @@ O jogo roda na velocidade original, sem aumentar o clock do processador.
 |---|---|---|---|
 | Na base | 4x em 1080p | Velocidade padrão do sistema (768 MHz) | **59,7** |
 | Na base | 3x | Velocidade padrão do sistema (768 MHz) | **60** |
-| Portátil: Econômico | 2x | 307 MHz | Ainda não medido¹ |
-| Portátil: Equilibrado | 3x | 384 MHz | Ainda não medido |
+| Portátil: Econômico | 2x | 307 MHz | **57,8**¹ |
+| Portátil: Equilibrado | 3x | 384 MHz | **57,4** |
 | Portátil: Máximo | 3x | 460 MHz | **59,8** (pior trecho: 51,6) |
 
 Os testes foram realizados no modelo **Nintendo Switch V2 (HAC-001(-01))**. Não sei dizer como será a performance no modelo V1.
 
-¹ Em um trecho curto a 307 MHz, mas em 3x, a média foi de 54,5 fps. O perfil usa 2x, que é mais leve.
+¹ Medido só na abertura do jogo, por cerca de 25 segundos. Os outros perfis têm medições mais longas.
 
-O limite do jogo é de 60 fps. Os números são de versões de teste anteriores à v0.1.
+O limite do jogo é de 60 fps. O Econômico e o Equilibrado foram medidos na v0.1; os demais, em versões de teste anteriores.
 
 Para trocar o perfil, use L/R no launcher. Durante o jogo, segure o analógico esquerdo e aperte o direcional.
 
@@ -246,7 +263,7 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 Ele foi aberto pelo Álbum. Abra o hbmenu segurando R ao iniciar um jogo.
 
 **O launcher abriu sem retratos ou sem o assistente de cidade.**
-Faltaram os arquivos da pasta `dados` na montagem. O jogo funciona normalmente sem eles.
+Isso acontece na montagem pela linha de comando, quando faltam os arquivos da pasta `dados`. Com o montador, eles já vêm no NRO. O jogo funciona normalmente sem eles.
 
 **O jogo não carregou.**
 Confira se os seus arquivos estão em [Arquivos compatíveis](#arquivos-compatíveis), os nomes `game.cci` e `update.cia`, a pasta `/switch/acnl/` e se os dois estão descriptografados.
@@ -280,6 +297,8 @@ Abra uma *issue* contando o que você fazia e anexe o `/switch/acnl/log.txt`. Se
 ## Licença
 
 O código do FallenLeaf usa a [licença MIT](LICENSE). As partes que vêm do zakuro, em `gl` e `patches`, mantêm o aviso original em [`patches/LICENCA-zakuro.txt`](patches/LICENCA-zakuro.txt).
+
+O montador inclui ferramentas de outros projetos, cada uma com a sua licença: veja [`montador/web/pagina/LICENCAS.txt`](montador/web/pagina/LICENCAS.txt).
 
 A licença cobre só o código deste repositório. Ela não vale para o jogo, para os arquivos extraídos dele nem para as marcas da Nintendo.
 

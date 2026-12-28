@@ -5,6 +5,8 @@
 #include <poll.h>
 #include <errno.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <sys/filio.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -23,7 +25,8 @@ void nx_stamp(char *out, size_t size){ time_t now = time(NULL); struct tm t; loc
 void nx_begin(void){ consoleInit(NULL); padConfigureInput(1, HidNpadStyleSet_NpadStandard); padInitializeDefault(&pad); hidInitializeTouchScreen(); }
 void nx_show(void){ if (picture) return; fflush(stdout); consoleUpdate(NULL); }
 /* 1 while the system isn't closing the program, reads the controls */
-int nx_alive(void){ if (!appletMainLoop()) return 0; padUpdate(&pad); return 1; }
+void nx_beat(void); void nx_black_begin(void); void nx_black_end(void); void nx_black_crash(ThreadExceptionDump *c);
+int nx_alive(void){ nx_beat(); if (!appletMainLoop()) return 0; padUpdate(&pad); return 1; }
 /* what's held, both sticks and the first finger on the panel (1280x720), -1 when none */
 void nx_input(u64 *held, s32 sticks[4], s32 finger[2]){
   *held = padGetButtons(&pad);
@@ -99,20 +102,37 @@ static void net_done(void){
 }
 /* whoever still uses them, the program is ending (no lock: it may be ending while one is held) */
 void nx_net_leave(void){ if (net_up){ net_up = 0; socketExit(); } }
+/* the program is ending: whoever waits for a connection stops */
+static _Atomic int net_enough;
+void nx_net_enough(void){ net_enough = 1; }
+/* what the system said to each way of not being kept waiting, a bit each: asked for w/ the socket, set after, and a limit
+   of its own. Set the usual way alone it still kept connect in for the minute the system takes to give up, and leaving the
+   game waits for this thread */
+static int net_ways;
+int nx_net_ways(void){ return net_ways; }
 int nx_net_connect(const char *ip, int port){
   if (!net()) return -1;
   struct sockaddr_in a = {0};
   a.sin_family = AF_INET;
   a.sin_port = htons(port);
   if (inet_pton(AF_INET, ip, &a.sin_addr) != 1) { net_done(); return -EINVAL; }
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+  net_ways = s >= 0;
+  if (s < 0) s = socket(AF_INET, SOCK_STREAM, 0);
   if (s < 0) { int e = errno; net_done(); return -e; }
-  fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+  int yes = 1, most = 4;
+  fcntl(s, F_SETFL, O_NONBLOCK);
+  if (ioctl(s, FIONBIO, &yes) >= 0) net_ways |= 2;
+  if (setsockopt(s, IPPROTO_TCP, TCP_KEEPINIT, &most, sizeof most) >= 0) net_ways |= 4;
+  if (fcntl(s, F_GETFL, 0) == O_NONBLOCK) net_ways |= 8;
   if (connect(s, (struct sockaddr *)&a, sizeof a) < 0){
     if (errno != EINPROGRESS){ int e = errno; close(s); net_done(); return -e; }
     struct pollfd p = { .fd = s, .events = POLLOUT };
     int why = 0; socklen_t len = sizeof why;
-    if (poll(&p, 1, 5000) <= 0){ close(s); net_done(); return -ETIMEDOUT; }
+    int up = 0;
+    struct timespec from, now; clock_gettime(CLOCK_MONOTONIC, &from); now = from;
+    while (!up && !net_enough && now.tv_sec - from.tv_sec < 5){ up = poll(&p, 1, 100); clock_gettime(CLOCK_MONOTONIC, &now); }
+    if (up <= 0){ close(s); net_done(); return net_enough ? -ECANCELED : -ETIMEDOUT; }
     if (getsockopt(s, SOL_SOCKET, SO_ERROR, &why, &len) < 0 || why){ close(s); net_done(); return why ? -why : -1; }
   }
   int one = 1;
@@ -122,7 +142,7 @@ int nx_net_connect(const char *ip, int port){
 /* sends all of it, 0 when the connection is gone or stuck for 2 s */
 int nx_net_send(int s, const unsigned char *b, size_t len){
   while (len){
-    ssize_t n = send(s, b, len, 0);
+    ssize_t n = send(s, b, len, MSG_DONTWAIT);
     if (n > 0){ b += n; len -= n; continue; }
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)){
       struct pollfd p = { .fd = s, .events = POLLOUT };
@@ -134,7 +154,7 @@ int nx_net_send(int s, const unsigned char *b, size_t len){
 }
 /* what has arrived: a count, 0 for nothing yet, -1 when the connection is gone */
 long nx_net_recv(int s, unsigned char *b, size_t len){
-  ssize_t n = recv(s, b, len, 0);
+  ssize_t n = recv(s, b, len, MSG_DONTWAIT);
   if (n > 0) return n;
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
   return -1;
@@ -235,6 +255,11 @@ static size_t answered(char *b, size_t one, size_t n, void *to){
   memcpy(a->out + a->used, b, len); a->used += len;
   return len;
 }
+static int limited(void *none, curl_socket_t s, curlsocktype kind){
+  (void)none; (void)kind; int yes = 1, most = 6;
+  ioctl(s, FIONBIO, &yes); setsockopt(s, IPPROTO_TCP, TCP_KEEPINIT, &most, sizeof most);
+  return CURL_SOCKOPT_OK;
+}
 long nx_fetch(const char *url, char *out, size_t size){
   if (!net()) return -CURLE_COULDNT_CONNECT;
   CURL *c = curl_easy_init();
@@ -246,6 +271,7 @@ long nx_fetch(const char *url, char *out, size_t size){
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 6L);
   curl_easy_setopt(c, CURLOPT_TIMEOUT, 12L);
+  curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, limited);
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, answered);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, &a);
   CURLcode rc = curl_easy_perform(c);
@@ -360,13 +386,15 @@ void nx_mark(const char *what){
   FILE *f = fopen("sdmc:/switch/acnl/boot.txt", "a");
   if (f) { fprintf(f, "%s\n", what); fclose(f); }
 }
-void userAppInit(void){ remove("sdmc:/switch/acnl/boot.txt"); nx_mark("1 libnx iniciada"); }
+void userAppInit(void){ remove("sdmc:/switch/acnl/boot.txt"); nx_mark("1 libnx iniciada"); nx_black_begin(); }
+void userAppExit(void){ nx_black_end(); }
 /* on a crash, write where it happened as offsets into this program */
 extern char _start[];
 __attribute__((aligned(16))) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
 u32 __nx_exception_ignoredebug = 1;
 void __libnx_exception_handler(ThreadExceptionDump *c){
+  nx_black_crash(c);
   FILE *f = fopen("sdmc:/switch/acnl/boot.txt", "a");
   if (f) {
     u64 base = (u64)_start, sp = c->sp.x;

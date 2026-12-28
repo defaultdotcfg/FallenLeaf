@@ -52,7 +52,7 @@ const DRAWN: usize = 0x89B00;
 
 /// what new towns are made of, and the title's own function that draws a map, run on its own w/ nothing of the game up
 fn maker(code: Linked) -> Result<(Kit, Draw), String> {
-    let kit = Kit::new(include_bytes!("town.bin"))?;
+    let kit = Kit::new(crate::given::town())?;
     let library = Library::linked(&code)?;
     let pages: Vec<_> = kit.pages().collect();
     let draw = move |slot: u32, seed: u32| {
@@ -95,9 +95,8 @@ fn luck() -> u64 {
 
 /// what there is to say about a newer port
 fn news() -> String {
-    let Ok(text) = std::fs::read_to_string(format!("{DIR}/atualizacoes.txt")) else {
-        return tf("Você tem a versão {0}. O projeto ainda não está no GitHub. Quando estiver, é só gravar dono/repositorio no arquivo atualizacoes.txt, na pasta do jogo.", &[&VERSION]);
-    };
+    // the port's own place, or another one a file on the card names
+    let text = std::fs::read_to_string(format!("{DIR}/atualizacoes.txt")).unwrap_or_else(|_| "defaultdotcfg/FallenLeaf".into());
     let Some(place) = repository(&text) else {
         return "O arquivo atualizacoes.txt precisa ter só dono/repositorio.".into();
     };
@@ -109,7 +108,7 @@ fn news() -> String {
         return tf("Não consegui falar com o GitHub (erro {0}). Veja se o console está na internet.", &[&-size]);
     }
     match newer(&String::from_utf8_lossy(&out[..size as usize]), VERSION) {
-        Ok((tag, true)) => tf("Há uma versão nova: {0}. Você tem a {1}. Ela está em github.com/{2}", &[&tag, &VERSION, &place]),
+        Ok((tag, true)) => tf("Há uma versão nova: {0}. Você tem a {1}. No computador, abra github.com/{2} e gere a sua.", &[&tag, &VERSION, &place]),
         Ok((tag, false)) => tf("Você já tem a versão mais nova. A do GitHub é {0}, a sua é {1}.", &[&tag, &VERSION]),
         Err(error) => tf("Não deu para saber: {0}.", &[&error]),
     }
@@ -188,7 +187,7 @@ impl Home {
         words::speak(words::pick(std::fs::read_to_string(&tongue_file).ok().as_deref(), &console));
         let mut tongue = words::now();
         say(&format!("idioma do menu: {}, do console: {console}", words::TONGUES[tongue].0));
-        let portraits = Portraits::new(include_bytes!("looks.bin"), include_bytes!("wear.bin")).map_err(|error| say(&format!("menu sem retratos: {error}"))).ok();
+        let portraits = Portraits::new(crate::given::looks(), crate::given::wear()).map_err(|error| say(&format!("menu sem retratos: {error}"))).ok();
         let kept = format!("{DIR}/perfil.txt");
         let last = std::fs::read_to_string(&kept).ok().and_then(|text| text.trim().parse().ok());
         let maker = maker(code).map_err(|error| say(&format!("menu sem o assistente: {error}"))).ok();

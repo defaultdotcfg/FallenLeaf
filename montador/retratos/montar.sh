@@ -1,0 +1,3 @@
+# in acnl-nx: the engine for linux and for wasm. zakuro is a copy of the port's own, drawn by the CPU alone
+. ~/.cargo/env; cd /work/conv; sed -i 's/zakuro-gpu = { workspace = true, features = \["vulkan"\] }/zakuro-gpu = { workspace = true }/' zakuro/crates/zakuro-core/Cargo.toml; cd retratos
+case $1 in linux) cargo +nightly build --release --bin retratos 2>&1;; web) RUSTFLAGS="-L/work/conv/lib/wasm32-wasip1 -C target-feature=+bulk-memory,+simd128" cargo +nightly rustc --release --lib --crate-type staticlib -Z build-std=std,panic_abort --target wasm32-wasip1 --target-dir /work/conv/tw 2>&1;; esac | grep -E "^(error|warning: unused)|^ +-->|Finished|could not" | grep -v "^warning" | grep -vE "(gpu|cpu|fs)\/src" | head -${2:-40}

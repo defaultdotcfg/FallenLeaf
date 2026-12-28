@@ -1,0 +1,21 @@
+[package]
+name = "conversor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "conversor"
+path = "src/main.rs"
+
+[dependencies]
+recomp3ds = { path = "../3dsrecomp" }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+
+[workspace]

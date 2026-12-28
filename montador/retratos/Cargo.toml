@@ -1,0 +1,27 @@
+[package]
+name = "retratos"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "retratos"
+path = "src/main.rs"
+
+[dependencies]
+zakuro-core = { path = "../zakuro/crates/zakuro-core" }
+zakuro-gpu = { path = "../zakuro/crates/zakuro-gpu", default-features = false }
+zakuro-common = { path = "../zakuro/crates/zakuro-common" }
+png = "0.18.1"
+flate2 = "1"
+
+[patch."https://github.com/fearkov/3dsrecomp"]
+recomp-abi = { path = "../abi" }
+
+[profile.release]
+panic = "abort"
+
+[workspace]

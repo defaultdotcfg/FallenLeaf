@@ -16,6 +16,10 @@ zakuro-cpu = { path = "/work/zakuro/crates/zakuro-cpu" }
 recomp-abi = { git = "https://github.com/fearkov/3dsrecomp" }
 zakuro-common = { path = "/work/zakuro/crates/zakuro-common" }
 
+[features]
+# retratos, cidade e layouts vêm de um objeto à parte, como no montador
+given = []
+
 [profile.release]
 panic = "abort"
 
