@@ -17,7 +17,7 @@ recomp-abi = { git = "https://github.com/fearkov/3dsrecomp" }
 zakuro-common = { path = "/work/zakuro/crates/zakuro-common" }
 
 [features]
-# retratos, cidade e layouts vêm de um objeto à parte, como no montador
+# retratos, cidade e layouts vêm de um objeto à parte, como no programa do Windows e na página
 given = []
 
 [profile.release]

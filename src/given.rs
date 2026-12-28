@@ -6,7 +6,7 @@ mod place {
     pub fn town() -> &'static [u8] { include_bytes!("town.bin") }
     pub fn looks() -> &'static [u8] { include_bytes!("looks.bin") }
     pub fn wear() -> &'static [u8] { include_bytes!("wear.bin") }
-    /// put on the card by hand then, from ferramentas/mkmod.py
+    /// put on the card by hand then, from tools/mkmod.py
     pub fn mods() -> &'static [u8] { &[] }
 }
 

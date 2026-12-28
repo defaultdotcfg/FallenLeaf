@@ -110,12 +110,12 @@ O port foi feito para **uma versão específica** do jogo e da atualização. Co
 
 ### Gerando o executável
 
-O **Montador do FallenLeaf** faz tudo por você: escolha os seus `game.cci` e `update.cia`, clique em **Montar o NRO** e receba o `FallenLeaf.nro` pronto para copiar para o cartão. Há duas versões, e o resultado é o mesmo:
+O FallenLeaf monta tudo para você: escolha os seus `game.cci` e `update.cia`, clique em **Montar o NRO** e receba o `FallenLeaf.nro` pronto para copiar para o cartão. Há duas versões, e o resultado é o mesmo:
 
 | Versão | Como usar |
 |---|---|
 | **[Navegador](https://defaultdotcfg.github.io/FallenLeaf/)** | Abra a página no Chrome ou no Edge, no computador. Não precisa instalar nada. |
-| **[Windows](https://github.com/defaultdotcfg/FallenLeaf/releases/latest/download/FallenLeaf-Montador.zip)** | Baixe o `.zip`, extraia a pasta inteira e abra o `FallenLeaf-Montador.exe`. |
+| **[Windows](https://github.com/defaultdotcfg/FallenLeaf/releases/latest/download/FallenLeaf.zip)** | Baixe o `.zip`, extraia a pasta inteira e abra o `FallenLeaf.exe`. |
 
 - **Os arquivos do jogo ficam no seu computador.** Nada deles é enviado para a internet.
 - **Se fechar no meio, dá para continuar:** escolha os mesmos arquivos de novo.
@@ -145,25 +145,25 @@ Os tempos medidos são de um PC com Ryzen 7 5700 e 40 GB de memória. Os do mín
 
 Você vai precisar do [Docker](https://www.docker.com/), do Python 3 e do [3dsrecomp](https://github.com/fearkov/3dsrecomp), no commit `df82e6e`. O devkitPro vem na imagem do Docker, e o Rust é instalado pelo primeiro script. Baixe este repositório e abra o terminal na pasta dele.
 
-**1. Transforme o código do jogo em C.** Coloque `game.cci` e `update.cia` na pasta `jogo` e rode:
+**1. Transforme o código do jogo em C.** Coloque `game.cci` e `update.cia` na pasta `game` e rode:
 
 ```
-python ferramentas/cxi.py jogo/update.cia jogo/update.cxi
-3dsrecomp port jogo/update.cxi jogo/port
+python tools/cxi.py game/update.cia game/update.cxi
+3dsrecomp port game/update.cxi game/port
 ```
 
 **2. Abra o container**, na pasta do projeto. Este comando é do PowerShell:
 
 ```
-docker run -d --name fallenleaf -v "${PWD}:/repo" -v "${PWD}/jogo:/work/game" devkitpro/devkita64 sleep infinity
+docker run -d --name fallenleaf -v "${PWD}:/repo" -v "${PWD}/game:/work/game" devkitpro/devkita64 sleep infinity
 ```
 
 **3. Prepare, compile e monte:**
 
 ```
-docker exec fallenleaf bash /repo/scripts/1-preparar.sh
-docker exec fallenleaf bash /repo/scripts/2-jogo.sh /work/game/port/code
-docker exec fallenleaf bash /repo/scripts/3-montar.sh
+docker exec fallenleaf bash /repo/scripts/1-prepare.sh
+docker exec fallenleaf bash /repo/scripts/2-game.sh /work/game/port/code
+docker exec fallenleaf bash /repo/scripts/3-build.sh
 ```
 
 No fim, o resultado precisa mostrar `rc=0` e `game functions linked: 79100`. O segundo script é o mais demorado.
@@ -171,13 +171,13 @@ No fim, o resultado precisa mostrar `rc=0` e `game functions linked: 79100`. O s
 **4. Ajuste o tamanho dos balões, do logo e do saldo de Bells** e copie o resultado:
 
 ```
-docker exec fallenleaf python3 /repo/ferramentas/mkmod.py /repo/jogo 0.6 0.6
-docker cp fallenleaf:/work/FallenLeaf.nro jogo/
+docker exec fallenleaf python3 /repo/tools/mkmod.py /repo/game 0.6 0.6
+docker cp fallenleaf:/work/FallenLeaf.nro game/
 ```
 
-O passo 4 cria a pasta `jogo/mods`, feita com arquivos da sua cópia. Não a compartilhe.
+O passo 4 cria a pasta `game/mods`, feita com arquivos da sua cópia. Não a compartilhe.
 
-> **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `dados`), que o montador gera sozinho. O código que faz isso está em `montador/retratos`. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
+> **Montado só com este repositório, o launcher abre sem retratos e sem o assistente de cidade nova.** Os dois dependem de imagens e dados tirados do jogo (`looks.bin`, `wear.bin` e `town.bin`, na pasta `data`), que a página e o programa do Windows geram sozinhos. O código que faz isso está em `builder/portraits`. A cidade pode ser criada do jeito original, na viagem de trem. Sem o `setups.bin`, os efeitos de imagem são preparados na primeira vez que aparecem, o que pode causar pequenas travadas no começo.
 
 Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do Rust podem exigir ajustes no `patches/libc-newlib.patch`.
 
@@ -191,13 +191,13 @@ Testado com `rustc 1.103.0-nightly (9431e4e32 2026-12-23)`. Outras versões do R
 | `gl` | Renderizador em OpenGL e leitura do jogo pelo cartão |
 | `patches` | Mudanças no zakuro e na libc do Rust |
 | `scripts` | Montagem em três passos |
-| `ferramentas` | Extração da atualização e ajuste dos layouts |
-| `montador` | O montador: página, programa do Windows, conversor e gerador de retratos |
+| `tools` | Extração da atualização e ajuste dos layouts |
+| `builder` | A geração do NRO: página, programa do Windows, conversor e gerador de retratos |
 
 ### Instalando no Switch
 
 1. Crie a pasta `/switch/acnl/` no cartão.
-2. Copie para ela o `FallenLeaf.nro`, o `game.cci` e o `update.cia`. Se você montou pela linha de comando, copie também a pasta `mods`; o NRO do montador a cria sozinho.
+2. Copie para ela o `FallenLeaf.nro`, o `game.cci` e o `update.cia`. Se você montou pela linha de comando, copie também a pasta `mods`; o NRO feito pela página ou pelo programa do Windows a cria sozinho.
 3. Abra o hbmenu **segurando R ao iniciar um jogo instalado**, ou use um atalho do Sphaira. Pelo Álbum não funciona, porque falta memória.
 4. Escolha **FallenLeaf**, crie um perfil e aperte **Jogar**.
 
@@ -263,7 +263,7 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 Ele foi aberto pelo Álbum. Abra o hbmenu segurando R ao iniciar um jogo.
 
 **O launcher abriu sem retratos ou sem o assistente de cidade.**
-Isso acontece na montagem pela linha de comando, quando faltam os arquivos da pasta `dados`. Com o montador, eles já vêm no NRO. O jogo funciona normalmente sem eles.
+Isso acontece na montagem pela linha de comando, quando faltam os arquivos da pasta `data`. Pela página ou pelo programa do Windows, eles já vêm no NRO. O jogo funciona normalmente sem eles.
 
 **O jogo não carregou.**
 Confira se os seus arquivos estão em [Arquivos compatíveis](#arquivos-compatíveis), os nomes `game.cci` e `update.cia`, a pasta `/switch/acnl/` e se os dois estão descriptografados.
@@ -296,9 +296,9 @@ Abra uma *issue* contando o que você fazia e anexe o `/switch/acnl/log.txt`. Se
 
 ## Licença
 
-O código do FallenLeaf usa a [licença MIT](LICENSE). As partes que vêm do zakuro, em `gl` e `patches`, mantêm o aviso original em [`patches/LICENCA-zakuro.txt`](patches/LICENCA-zakuro.txt).
+O código do FallenLeaf usa a [licença MIT](LICENSE). As partes que vêm do zakuro, em `gl` e `patches`, mantêm o aviso original em [`patches/LICENSE-zakuro.txt`](patches/LICENSE-zakuro.txt).
 
-O montador inclui ferramentas de outros projetos, cada uma com a sua licença: veja [`montador/web/pagina/LICENCAS.txt`](montador/web/pagina/LICENCAS.txt).
+A página e o programa do Windows incluem ferramentas de outros projetos, cada uma com a sua licença: veja [`builder/web/page/LICENSES.txt`](builder/web/page/LICENSES.txt).
 
 A licença cobre só o código deste repositório. Ela não vale para o jogo, para os arquivos extraídos dele nem para as marcas da Nintendo.
 

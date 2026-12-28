@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FallenLeaf</title>
+<link rel="icon" href="leaf.svg">
+<style>
+  :root { color-scheme: light dark; --fundo: #fff9e8; --cartao: #fffdf7; --texto: #43281a; --fraco: #7d6353; --linha: #e6d6bd; --marca: #ad4f12; --marca-clara: #fdeccd; --erro: #a3262c; --sobre: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --fundo: #211812; --cartao: #2c2119; --texto: #f6e9d8; --fraco: #bfa892; --linha: #4a392c; --marca: #f0a052; --marca-clara: #3b2a1c; --erro: #ff9c93; --sobre: #2a1608; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fundo); color: var(--texto); font: 17px/1.55 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 40rem; margin: 0 auto; padding: 1.25rem 1.25rem 4rem; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .nome { display: flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.2rem; } .nome img { height: 2.5rem; }
+  select { font: inherit; font-size: .9rem; color: inherit; background: transparent; border: 1px solid var(--linha); border-radius: .5rem; padding: .35rem .5rem; }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 1.75rem 0 .5rem; text-wrap: balance; }
+  p { margin: .5rem 0; } .fraco { color: var(--fraco); font-size: .95rem; }
+  #soltar { display: block; margin: 1.5rem 0 1rem; padding: 2rem 1.25rem; text-align: center; background: var(--cartao); border: 2px dashed var(--linha); border-radius: 1rem; cursor: pointer; }
+  #soltar.sobre, #soltar:hover { border-color: var(--marca); background: var(--marca-clara); } #soltar:focus-within { outline: 3px solid var(--marca); outline-offset: 3px; }
+  #soltar input { position: absolute; opacity: 0; width: 1px; height: 1px; } #soltar strong { display: block; font-size: 1.15rem; overflow-wrap: anywhere; }
+  button, a.botao { display: inline-block; font: inherit; font-weight: 600; color: var(--sobre); background: var(--marca); border: 0; border-radius: .7rem; padding: .75rem 1.4rem; cursor: pointer; text-decoration: none; }
+  button:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid var(--marca); outline-offset: 3px; }
+  ol { list-style: none; margin: 1.5rem 0; padding: 0; } li { display: grid; grid-template-columns: 1fr auto; gap: .1rem 1rem; padding: .65rem 0; border-top: 1px solid var(--linha); color: var(--fraco); }
+  li.agora { color: var(--texto); font-weight: 600; } li.feito { color: var(--marca); } li span:last-child { font-variant-numeric: tabular-nums; font-weight: 400; }
+  #tenho { list-style: none; margin: 0 0 1rem; padding: 0; } #tenho li { grid-template-columns: 1.2rem 1fr; overflow-wrap: anywhere; }
+  progress { width: 100%; height: .8rem; accent-color: var(--marca); } #erro { color: var(--erro); font-weight: 600; } details { margin-top: 2rem; } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
+  [hidden] { display: none !important; }
+</style>
+<main>
+  <header><span class="nome"><img src="leaf.svg" alt="">FallenLeaf</span><select id="lingua" aria-label="Idioma"><option value="pt">Português<option value="en">English<option value="es">Español</select></header>
+  <section id="inicio">
+    <h1 data-t="titulo"></h1><p data-t="oque"></p>
+    <label id="soltar"><input type="file" id="arquivo" accept=".cia,.cci,.3ds" multiple><strong id="nome" data-t="escolha"></strong><span class="fraco" data-t="qual"></span></label>
+    <ul id="tenho"><li id="tem-base"></li><li id="tem-atualizacao"></li></ul>
+    <p id="erro" role="alert" hidden></p>
+    <p><button id="comecar" hidden data-t="comecar"></button></p>
+    <p class="fraco" data-t="privado"></p><p class="fraco" id="tempo"></p>
+  </section>
+  <section id="fazendo" hidden>
+    <h1 data-t="fazendo"></h1><p class="fraco" data-t="deixe"></p>
+    <ol id="passos"></ol><progress id="barra" max="1" value="0"></progress><p class="fraco" id="resta" aria-live="polite"></p>
+  </section>
+  <section id="fim" hidden>
+    <h1 data-t="pronto"></h1><p><a class="botao" id="salvar" download="FallenLeaf.nro" data-t="salvar"></a></p>
+    <p data-t="copiar"></p><p class="fraco" data-t="seu"></p>
+  </section>
+  <details id="detalhes" hidden><summary data-t="detalhes"></summary><pre id="registro"></pre></details>
+  <p class="fraco"><a href="LICENSES.txt" data-t="licencas" style="color:inherit"></a></p>
+</main>
+<script type="module">
+import { check, make, hands } from './engine.js';
+const T = {
+  pt: { licencas: 'Licenças', titulo: 'Gere o seu FallenLeaf.nro', oque: 'O programa é montado aqui no navegador, a partir da sua própria cópia do jogo.', escolha: 'Escolha os dois arquivos do jogo', qual: 'O jogo base (.cci) e a atualização 6.3.0 (.cia), da versão americana e já descriptografados. Também dá para arrastá-los até aqui.', base: n => 'Jogo base (.cci)' + (n ? ': ' + n : ''), atualizacao: n => 'Atualização 6.3.0 (.cia)' + (n ? ': ' + n : ''), comecar: 'Montar o NRO', privado: 'Os arquivos não saem do seu computador. A página baixa 37 MB de ferramentas e faz o resto aí mesmo.', tempo: 'Requisitos mínimos: Chrome ou Edge no computador, processador de 4 núcleos, 8 GB de memória e 4 GB livres no disco. Tempo estimado: de 2 a 3 horas num PC com esse mínimo e cerca de 35 minutos num de 8 núcleos.', fazendo: 'Montando', deixe: 'Deixe esta aba aberta e visível. Se ela fechar, escolha os mesmos arquivos de novo: o trabalho continua de onde parou.', pecas: 'Baixar as ferramentas', converter: 'Ler o código do jogo', compilar: 'Compilar e fazer os retratos', partes: (a, b, c) => `${a} / ${b}, ${c} retratos`, juntar: 'Juntar tudo', resta: m => m > 1 ? `Faltam cerca de ${m} minutos` : 'Falta menos de um minuto', pronto: 'Pronto', salvar: 'Salvar FallenLeaf.nro', copiar: 'Copie para a pasta switch/acnl do cartão, junto com o game.cci e o update.cia.', seu: 'Este arquivo contém código do jogo e é só seu: não o distribua.', detalhes: 'Detalhes', falhou: 'Não deu certo: ', naojogo: 'Este arquivo não é um .cci nem um .cia.', danificado: 'Este .cia está danificado.', basecia: 'O jogo base precisa estar em .cci. Este está em .cia.', outro: 'Este arquivo é de outro título ou de outra região.', criptografado: 'O arquivo está criptografado. Ele precisa ser descriptografado antes.', versao: 'Esta atualização não é a 6.3.0 americana, a única com que o FallenLeaf funciona.' },
+  en: { licencas: 'Licenses', titulo: 'Build your own FallenLeaf.nro', oque: 'The program is put together here in your browser, from your own copy of the game.', escolha: 'Choose the two game files', qual: 'The base game (.cci) and the 6.3.0 update (.cia), US version, already decrypted. You can also drop them here.', base: n => 'Base game (.cci)' + (n ? ': ' + n : ''), atualizacao: n => '6.3.0 update (.cia)' + (n ? ': ' + n : ''), comecar: 'Build the NRO', privado: 'The files never leave your computer. The page downloads 37 MB of tools and does the rest right there.', tempo: 'Minimum requirements: Chrome or Edge on a computer, a 4-core processor, 8 GB of memory and 4 GB of free disk space. Estimated time: 2 to 3 hours on a PC with that minimum and about 35 minutes on an 8-core one.', fazendo: 'Building', deixe: 'Keep this tab open and visible. If it closes, choose the same files again: the work goes on from where it stopped.', pecas: 'Download the tools', converter: 'Read the game code', compilar: 'Compile and take the portraits', partes: (a, b, c) => `${a} / ${b}, ${c} portraits`, juntar: 'Link everything', resta: m => m > 1 ? `About ${m} minutes left` : 'Less than a minute left', pronto: 'Done', salvar: 'Save FallenLeaf.nro', copiar: 'Copy it to the switch/acnl folder on the SD card, next to game.cci and update.cia.', seu: 'This file contains game code and is yours alone: do not share it.', detalhes: 'Details', falhou: 'It did not work: ', naojogo: 'This file is neither a .cci nor a .cia.', danificado: 'This .cia is damaged.', basecia: 'The base game has to be a .cci. This one is a .cia.', outro: 'This file belongs to another title or another region.', criptografado: 'The file is encrypted. It has to be decrypted first.', versao: 'This update is not the US 6.3.0, the only one FallenLeaf works with.' },
+  es: { licencas: 'Licencias', titulo: 'Genera tu FallenLeaf.nro', oque: 'El programa se monta aquí, en el navegador, a partir de tu propia copia del juego.', escolha: 'Elige los dos archivos del juego', qual: 'El juego base (.cci) y la actualización 6.3.0 (.cia), de la versión americana y ya descifrados. También puedes arrastrarlos hasta aquí.', base: n => 'Juego base (.cci)' + (n ? ': ' + n : ''), atualizacao: n => 'Actualización 6.3.0 (.cia)' + (n ? ': ' + n : ''), comecar: 'Montar el NRO', privado: 'Los archivos no salen de tu computadora. La página descarga 37 MB de herramientas y hace el resto ahí mismo.', tempo: 'Requisitos mínimos: Chrome o Edge en una computadora, procesador de 4 núcleos, 8 GB de memoria y 4 GB libres en el disco. Tiempo estimado: de 2 a 3 horas en una PC con ese mínimo y unos 35 minutos en una de 8 núcleos.', fazendo: 'Montando', deixe: 'Deja esta pestaña abierta y visible. Si se cierra, elige los mismos archivos otra vez: el trabajo sigue donde se quedó.', pecas: 'Descargar las herramientas', converter: 'Leer el código del juego', compilar: 'Compilar y hacer los retratos', partes: (a, b, c) => `${a} / ${b}, ${c} retratos`, juntar: 'Unir todo', resta: m => m > 1 ? `Faltan unos ${m} minutos` : 'Falta menos de un minuto', pronto: 'Listo', salvar: 'Guardar FallenLeaf.nro', copiar: 'Cópialo a la carpeta switch/acnl de la tarjeta, junto a game.cci y update.cia.', seu: 'Este archivo contiene código del juego y es solo tuyo: no lo distribuyas.', detalhes: 'Detalles', falhou: 'No funcionó: ', naojogo: 'Este archivo no es un .cci ni un .cia.', danificado: 'Este .cia está dañado.', basecia: 'El juego base tiene que estar en .cci. Este está en .cia.', outro: 'Este archivo es de otro título o de otra región.', criptografado: 'El archivo está cifrado. Hay que descifrarlo antes.', versao: 'Esta actualización no es la 6.3.0 americana, la única con la que funciona FallenLeaf.' } };
+const $ = id => document.getElementById(id), STEPS = ['pecas', 'converter', 'compilar', 'juntar'], q = new URLSearchParams(location.search);
+let t = T.pt, files = {}, going = false, lock, amiss = '', seen = null, now = 0;
+function speak(l){ t = T[l] || T.pt; document.documentElement.lang = $('lingua').value = T[l] ? l : 'pt'; for (const e of document.querySelectorAll('[data-t]')) e.textContent = t[e.dataset.t]; have(); $('tempo').textContent = t.tempo; if (amiss) wrong(amiss); steps(); try { localStorage.lingua = l; } catch {} }
+function steps(part = ''){ $('passos').replaceChildren(...STEPS.map((s, i) => { const li = document.createElement('li'); li.className = i < now ? 'feito' : i === now ? 'agora' : ''; li.append(Object.assign(document.createElement('span'), { textContent: t[s] }), Object.assign(document.createElement('span'), { textContent: i < now ? '✓' : i === now ? part : '' })); return li; })); }
+function have(){ for (const k of ['base', 'atualizacao']){ const f = files[k], li = $('tem-' + k); li.className = f ? 'feito' : ''; li.replaceChildren(...[f ? '✓' : '•', t[k](f?.name)].map(x => Object.assign(document.createElement('span'), { textContent: x }))); } $('comecar').hidden = !(files.base && files.atualizacao); }
+const show = id => { for (const s of ['inicio', 'fazendo', 'fim']) $(s).hidden = s !== id; };
+let whose = ''; const wrong = (m, name = whose) => { amiss = m; whose = m ? name : ''; $('erro').textContent = (whose ? whose + ': ' : '') + (t[m] || m); $('erro').hidden = !m; };
+async function pick(list){ wrong(''); for (const f of list){ const r = await check(f).catch(e => ({ word: String(e.message || e) })); if (r.word) wrong(r.word, f.name); else files[r.kind] = f; } have(); }
+function tell(s, p, text){ if (s === 'pronto') return; now = STEPS.indexOf(s); steps(s === 'compilar' ? t.partes(...text) : Math.round(p * 100) + '%'); $('barra').value = [0, .02, .05, .97][now] + p * [.02, .03, .92, .03][now];
+  if (s === 'compilar'){ seen ??= { p, at: performance.now() }; const d = p - seen.p; if (d > .03) $('resta').textContent = t.resta(Math.ceil((performance.now() - seen.at) / d * (1 - p) / 6e4 + .5)); } else $('resta').textContent = ''; }
+const awake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch {} };
+async function go(){ show('fazendo'); going = true; seen = null; awake();
+  try { const r = await make(files, tell, +q.get('n') || hands()); $('salvar').href = URL.createObjectURL(r.nro); $('registro').textContent = r.log.join('\n'); $('detalhes').hidden = false; show('fim'); if (q.has('teste')) await fetch('/saida.nro', { method: 'PUT', body: r.nro }); }
+  catch (e) { show('inicio'); wrong(e.word || t.falhou + (e.message || e)); $('registro').textContent = String(e.stack || e); $('detalhes').hidden = false; }
+  going = false; lock?.release?.(); }
+$('lingua').onchange = e => speak(e.target.value); $('arquivo').onchange = e => pick(e.target.files); $('comecar').onclick = go;
+for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); $('soltar').classList.toggle('sobre', n === 'dragover'); if (n === 'drop' && !going) pick(e.dataTransfer.files); });
+addEventListener('beforeunload', e => { if (going) e.preventDefault(); }); document.addEventListener('visibilitychange', () => { if (going && !document.hidden) awake(); });
+let l; try { l = localStorage.lingua; } catch {} speak(l || navigator.language.slice(0, 2)); 
+if (q.has('teste')) pick(await Promise.all([['teste.cia', 'update.cia'], ['teste.cci', 'game.cci']].map(async ([a, b]) => new File([await (await fetch('/' + a)).blob()], b)))).then(() => q.has('ja') && go());
+</script>

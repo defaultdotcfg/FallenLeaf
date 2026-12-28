@@ -12,8 +12,10 @@
 *.so
 *.elf
 /mods/
+/data/*
 /dados/*
-!/dados/LEIA-ME.md
+!/data/README.md
+/game/
 /jogo/
 target/
 log*.txt
