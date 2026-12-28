@@ -2,6 +2,8 @@
   <img src="assets/FallenLeaf-logo.svg" width="160" alt="Ícone do FallenLeaf: uma folha de carvalho laranja em um quadrado claro">
 </p>
 
+<p align="center"><b>Português</b> | <a href="README.en.md">English</a></p>
+
 # FallenLeaf
 
 > Animal Crossing: New Leaf rodando de forma **nativa** no Nintendo Switch.
