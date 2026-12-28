@@ -114,7 +114,7 @@ O **Montador do FallenLeaf** faz tudo por você: escolha os seus `game.cci` e `u
 
 | Versão | Como usar |
 |---|---|
-| **Navegador** (em breve) | Abra a página no Chrome ou no Edge, no computador. Não precisa instalar nada. |
+| **[Navegador](https://defaultdotcfg.github.io/FallenLeaf/)** | Abra a página no Chrome ou no Edge, no computador. Não precisa instalar nada. |
 | **[Windows](https://github.com/defaultdotcfg/FallenLeaf/releases/latest/download/FallenLeaf-Montador.zip)** | Baixe o `.zip`, extraia a pasta inteira e abra o `FallenLeaf-Montador.exe`. |
 
 - **Os arquivos do jogo ficam no seu computador.** Nada deles é enviado para a internet.
