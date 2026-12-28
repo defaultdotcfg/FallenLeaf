@@ -2,7 +2,7 @@
 import { untar } from './wasi.js'; import { nro } from './nro.js';
 const BASE = 0x0004000000086300n, UPDATE = 0x0004000e00086300n, PICTURES = 419, PARTS = { vizinhos: 8, retratos: 42 }, MADE = 787321838;
 const gz = async (f, seen) => { const r = await fetch(f); if (!r.ok) throw Error('não consegui baixar ' + f); let n = 0; const tick = new TransformStream({ transform(c, k){ seen?.(n += c.length); k.enqueue(c); } }); return new Response(r.body.pipeThrough(tick).pipeThrough(new DecompressionStream('gzip'))); };
-class Hand { constructor(){ this.w = new Worker(new URL('tarefa.js', import.meta.url), { type: 'module' }); this.n = 0; this.on = new Map();
+class Hand { constructor(){ this.w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); this.n = 0; this.on = new Map();
     this.w.onmessage = ({ data }) => { const h = this.on.get(data.id); if (!data.done) return h.each?.(data); this.on.delete(data.id); h.ok(data); };
     this.w.onerror = e => { for (const h of this.on.values()) h.no(Error(e.message || 'uma tarefa parou')); }; }
   ask(job, body = {}, each){ return new Promise((ok, no) => { const id = ++this.n; this.on.set(id, { ok, no, each }); this.w.postMessage({ job, id, ...body }); }); }
@@ -37,11 +37,11 @@ export function hands(){ const cores = navigator.hardwareConcurrency || 4, gb = 
 /// tell(stage, part 0..1, text) ; gives the NRO's blob
 export async function make({ base, atualizacao: file }, tell, many = hands()){
   const log = [], t0 = performance.now(), mark = s => log.push(Math.round((performance.now() - t0) / 1000) + 's ' + s);
-  tell('pecas', 0, 'Baixando o montador');
-  const list = await (await fetch('pecas/lista.json')).json(), sum = Object.values(list.size).reduce((a, x) => a + x, 0), got = {}, seen = f => n => { got[f] = n; tell('pecas', Object.values(got).reduce((a, x) => a + x, 0) / sum, 'Baixando o montador'); };
-  const wasm = async f => WebAssembly.compileStreaming(new Response((await gz('pecas/' + f, seen(f))).body, { headers: { 'content-type': 'application/wasm' } }));
-  const [m, conv, play, port, tar, script, icon, nacp] = await Promise.all([wasm('fl.wasm.gz'), wasm('conversor.wasm.gz'), wasm('retratos.wasm.gz'), gz('pecas/port.o.gz', seen('port.o.gz')).then(r => r.blob()), gz('pecas/cabecalhos.tar.gz', seen('cabecalhos.tar.gz')).then(r => r.arrayBuffer()),
-    fetch('pecas/link.ld').then(r => r.blob()), ...['icon.jpg', 'acnl.nacp'].map(f => fetch('pecas/' + f).then(r => r.arrayBuffer()).then(b => new Uint8Array(b)))]);
+  tell('pecas', 0, 'Baixando as ferramentas');
+  const list = await (await fetch('parts/list.json')).json(), sum = Object.values(list.size).reduce((a, x) => a + x, 0), got = {}, seen = f => n => { got[f] = n; tell('pecas', Object.values(got).reduce((a, x) => a + x, 0) / sum, 'Baixando as ferramentas'); };
+  const wasm = async f => WebAssembly.compileStreaming(new Response((await gz('parts/' + f, seen(f))).body, { headers: { 'content-type': 'application/wasm' } }));
+  const [m, conv, play, port, tar, script, icon, nacp] = await Promise.all([wasm('fl.wasm.gz'), wasm('converter.wasm.gz'), wasm('portraits.wasm.gz'), gz('parts/port.o.gz', seen('port.o.gz')).then(r => r.blob()), gz('parts/headers.tar.gz', seen('headers.tar.gz')).then(r => r.arrayBuffer()),
+    fetch('parts/link.ld').then(r => r.blob()), ...['icon.jpg', 'acnl.nacp'].map(f => fetch('parts/' + f).then(r => r.arrayBuffer()).then(b => new Uint8Array(b)))]);
   mark('peças prontas'); tell('converter', 0, 'Lendo o código do jogo');
   const heads = untar(new Uint8Array(tar), () => true), code = new Map(), first = new Hand();
   const c = await first.ask('convert', { m: conv, file }, ({ made, blob }) => { code.set(made, blob); tell('converter', Math.min(1, code.size / 615), 'Convertendo o código do jogo'); }); first.end();

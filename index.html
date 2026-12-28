@@ -2,8 +2,8 @@
 <html lang="pt">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Montador do FallenLeaf</title>
-<link rel="icon" href="folha.svg">
+<title>FallenLeaf</title>
+<link rel="icon" href="leaf.svg">
 <style>
   :root { color-scheme: light dark; --fundo: #fff9e8; --cartao: #fffdf7; --texto: #43281a; --fraco: #7d6353; --linha: #e6d6bd; --marca: #ad4f12; --marca-clara: #fdeccd; --erro: #a3262c; --sobre: #fff; }
   @media (prefers-color-scheme: dark) { :root { --fundo: #211812; --cartao: #2c2119; --texto: #f6e9d8; --fraco: #bfa892; --linha: #4a392c; --marca: #f0a052; --marca-clara: #3b2a1c; --erro: #ff9c93; --sobre: #2a1608; } }
@@ -27,7 +27,7 @@
   [hidden] { display: none !important; }
 </style>
 <main>
-  <header><span class="nome"><img src="folha.svg" alt="">FallenLeaf</span><select id="lingua" aria-label="Idioma"><option value="pt">Português<option value="en">English<option value="es">Español</select></header>
+  <header><span class="nome"><img src="leaf.svg" alt="">FallenLeaf</span><select id="lingua" aria-label="Idioma"><option value="pt">Português<option value="en">English<option value="es">Español</select></header>
   <section id="inicio">
     <h1 data-t="titulo"></h1><p data-t="oque"></p>
     <label id="soltar"><input type="file" id="arquivo" accept=".cia,.cci,.3ds" multiple><strong id="nome" data-t="escolha"></strong><span class="fraco" data-t="qual"></span></label>
@@ -45,10 +45,10 @@
     <p data-t="copiar"></p><p class="fraco" data-t="seu"></p>
   </section>
   <details id="detalhes" hidden><summary data-t="detalhes"></summary><pre id="registro"></pre></details>
-  <p class="fraco"><a href="LICENCAS.txt" data-t="licencas" style="color:inherit"></a></p>
+  <p class="fraco"><a href="LICENSES.txt" data-t="licencas" style="color:inherit"></a></p>
 </main>
 <script type="module">
-import { check, make, hands } from './motor.js';
+import { check, make, hands } from './engine.js';
 const T = {
   pt: { licencas: 'Licenças', titulo: 'Gere o seu FallenLeaf.nro', oque: 'O programa é montado aqui no navegador, a partir da sua própria cópia do jogo.', escolha: 'Escolha os dois arquivos do jogo', qual: 'O jogo base (.cci) e a atualização 6.3.0 (.cia), da versão americana e já descriptografados. Também dá para arrastá-los até aqui.', base: n => 'Jogo base (.cci)' + (n ? ': ' + n : ''), atualizacao: n => 'Atualização 6.3.0 (.cia)' + (n ? ': ' + n : ''), comecar: 'Montar o NRO', privado: 'Os arquivos não saem do seu computador. A página baixa 37 MB de ferramentas e faz o resto aí mesmo.', tempo: 'Requisitos mínimos: Chrome ou Edge no computador, processador de 4 núcleos, 8 GB de memória e 4 GB livres no disco. Tempo estimado: de 2 a 3 horas num PC com esse mínimo e cerca de 35 minutos num de 8 núcleos.', fazendo: 'Montando', deixe: 'Deixe esta aba aberta e visível. Se ela fechar, escolha os mesmos arquivos de novo: o trabalho continua de onde parou.', pecas: 'Baixar as ferramentas', converter: 'Ler o código do jogo', compilar: 'Compilar e fazer os retratos', partes: (a, b, c) => `${a} / ${b}, ${c} retratos`, juntar: 'Juntar tudo', resta: m => m > 1 ? `Faltam cerca de ${m} minutos` : 'Falta menos de um minuto', pronto: 'Pronto', salvar: 'Salvar FallenLeaf.nro', copiar: 'Copie para a pasta switch/acnl do cartão, junto com o game.cci e o update.cia.', seu: 'Este arquivo contém código do jogo e é só seu: não o distribua.', detalhes: 'Detalhes', falhou: 'Não deu certo: ', naojogo: 'Este arquivo não é um .cci nem um .cia.', danificado: 'Este .cia está danificado.', basecia: 'O jogo base precisa estar em .cci. Este está em .cia.', outro: 'Este arquivo é de outro título ou de outra região.', criptografado: 'O arquivo está criptografado. Ele precisa ser descriptografado antes.', versao: 'Esta atualização não é a 6.3.0 americana, a única com que o FallenLeaf funciona.' },
   en: { licencas: 'Licenses', titulo: 'Build your own FallenLeaf.nro', oque: 'The program is put together here in your browser, from your own copy of the game.', escolha: 'Choose the two game files', qual: 'The base game (.cci) and the 6.3.0 update (.cia), US version, already decrypted. You can also drop them here.', base: n => 'Base game (.cci)' + (n ? ': ' + n : ''), atualizacao: n => '6.3.0 update (.cia)' + (n ? ': ' + n : ''), comecar: 'Build the NRO', privado: 'The files never leave your computer. The page downloads 37 MB of tools and does the rest right there.', tempo: 'Minimum requirements: Chrome or Edge on a computer, a 4-core processor, 8 GB of memory and 4 GB of free disk space. Estimated time: 2 to 3 hours on a PC with that minimum and about 35 minutes on an 8-core one.', fazendo: 'Building', deixe: 'Keep this tab open and visible. If it closes, choose the same files again: the work goes on from where it stopped.', pecas: 'Download the tools', converter: 'Read the game code', compilar: 'Compile and take the portraits', partes: (a, b, c) => `${a} / ${b}, ${c} portraits`, juntar: 'Link everything', resta: m => m > 1 ? `About ${m} minutes left` : 'Less than a minute left', pronto: 'Done', salvar: 'Save FallenLeaf.nro', copiar: 'Copy it to the switch/acnl folder on the SD card, next to game.cci and update.cia.', seu: 'This file contains game code and is yours alone: do not share it.', detalhes: 'Details', falhou: 'It did not work: ', naojogo: 'This file is neither a .cci nor a .cia.', danificado: 'This .cia is damaged.', basecia: 'The base game has to be a .cci. This one is a .cia.', outro: 'This file belongs to another title or another region.', criptografado: 'The file is encrypted. It has to be decrypted first.', versao: 'This update is not the US 6.3.0, the only one FallenLeaf works with.' },
