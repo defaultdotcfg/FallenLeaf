@@ -38,7 +38,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
   - [Instalando no Switch](#instalando-no-switch)
 - [Desempenho](#desempenho)
 - [Controles](#controles)
-- [Mods](#mods)
+- [Tradução Português Brasileiro e Mods](#mods)
 - [Status da tradução](#status-da-tradução)
 - [O que ainda falta](#o-que-ainda-falta)
 - [Problemas comuns](#problemas-comuns)
