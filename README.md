@@ -50,17 +50,52 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 
 ## Recursos
 
-- **Imagem em 1080p na base**, com a cena desenhada em 4x a resolução original, e em 720p no portátil.
+### Imagem e desempenho
+
+- **1080p na base**, com a cena desenhada em 4x a resolução original, e 720p no portátil.
 - **Três perfis para o portátil**, do mais econômico ao mais bonito.
-- **Quatro câmeras na vila:** a original, a clássica do GameCube, a livre, em 360°, e a primeira pessoa, que também funciona em casas, lojas, no acampamento e na rua das lojas.
-- **Cinto de ferramentas**, fora dos bolsos, e itens iguais juntos no mesmo espaço.
+- **Ajuste automático no portátil:** a placa de vídeo acelera só nas cenas pesadas e volta ao normal depois.
+
+### Câmeras
+
+- **Quatro na vila:** a original, a clássica do GameCube, com inclinação, a livre, em 360°, e a primeira pessoa.
+- **Primeira pessoa** também em casas, lojas, no acampamento e na rua das lojas. Ao falar com alguém, a câmera do jogo volta sozinha.
+- **Dentro das casas**, o analógico direito gira a câmera.
+
+### Itens e dia a dia
+
+- **Cinto de ferramentas** fora dos bolsos, trocado com esquerda e direita.
+- **Itens iguais no mesmo espaço:** até 20 por espaço, ou 10 no caso dos peixes.
+- **Bells direto na carteira**, até 99.999.
+- **Museu mais rápido:** os fósseis para avaliar e os novos para doar já vêm marcados.
+- **Relógio em tempo real:** o jogo acompanha a hora do console mesmo se ela mudar com ele aberto.
+
+### Uma tela só
+
 - **Segunda tela integrada:** minimapa, mapa em tela cheia, inventário e respostas, tudo por botão ou toque.
+- **Telas que só aceitavam toque agora usam botões:** caixa eletrônico, máquina de cupons, cabine de fotos e a van do acampamento, entre outras.
+- **Inventário pelos botões:** pegue, mova e solte itens sem tocar na tela.
 - **Teclado do Switch** para nomes e chat.
+
+### Recursos do console
+
+- **Leitura de cartões amiibo**, testada no Joy-Con e no Pro Controller.
+- **Megafone** com um headset com microfone.
+- **Fotos em PNG**, salvas na pasta do jogo.
+- **Estados salvos:** guarde um momento e volte a ele com um atalho.
+
+### Menu do launcher
+
 - **Perfis e backups:** várias cidades no mesmo cartão, com cópia do save antes de cada mudança.
 - **Editor de personagem:** penteado, rosto, cores e roupas iniciais.
 - **Assistente de cidade nova:** escolha nome, aniversário, mapa, lugar da barraca e os cinco primeiros vizinhos.
-- **Fotos em PNG**, salvas na pasta do jogo.
-- **Leitura de cartões amiibo pelo Switch**, testado no Joy Con e Pro Controller.
+- **Mods:** ligue e desligue cada um pela aba [Mods](#mods).
+- **Três idiomas:** português, inglês e espanhol.
+
+### Gerador do NRO
+
+- **Pelo navegador ou pelo Windows**, a partir da sua cópia do jogo, sem enviar nada para a internet.
+- **Atualizações rápidas:** o que já foi montado fica guardado, e as próximas versões refazem só o que mudou.
 
 ---
 

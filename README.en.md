@@ -50,17 +50,52 @@
 
 ## Features
 
-- **1080p image when docked**, with the scene drawn at 4x the original resolution, and 720p in handheld mode.
+### Image and performance
+
+- **1080p when docked**, with the scene drawn at 4x the original resolution, and 720p in handheld mode.
 - **Three handheld profiles**, from the most power-efficient to the best-looking.
-- **Four town cameras:** the original, the classic GameCube one, a free 360° camera and first person, which also works in houses, shops, at the campsite and on the shopping street.
-- **Tool belt**, apart from the pockets, and identical items stacked in one slot.
+- **Automatic adjustment in handheld mode:** the GPU speeds up only in heavy scenes and goes back to normal afterwards.
+
+### Cameras
+
+- **Four in town:** the original, the classic GameCube one, which can be tilted, a free 360° camera and first person.
+- **First person** also in houses, shops, at the campsite and on the shopping street. When you talk to someone, the game's own camera comes back by itself.
+- **Inside houses**, the right stick turns the camera.
+
+### Items and daily life
+
+- **Tool belt** apart from the pockets, switched with left and right.
+- **Identical items in one slot:** up to 20 per slot, or 10 for fish.
+- **Bells straight to the wallet**, up to 99,999.
+- **Quicker museum visits:** fossils to be assessed and new ones to donate are already marked.
+- **Real-time clock:** the game follows the console's time even if it changes while you play.
+
+### A single screen
+
 - **Integrated second screen:** minimap, full-screen map, inventory and answers, all by button or touch.
+- **Touch-only screens now work with buttons:** the ATM, the coupon machine, the photo booth and the campsite van, among others.
+- **Inventory with the buttons:** pick up, move and let go of items without touching the screen.
 - **Switch keyboard** for names and chat.
+
+### Console features
+
+- **amiibo card reading**, tested with the Joy-Con and the Pro Controller.
+- **Megaphone** with a headset that has a microphone.
+- **PNG photos**, saved in the game's folder.
+- **Save states:** keep a moment and go back to it with a shortcut.
+
+### Launcher menu
+
 - **Profiles and backups:** several towns on the same SD card, with a copy of the save made before each change.
 - **Character editor:** hairstyle, face, colors and starting clothes.
 - **New town assistant:** choose the name, birthday, map, tent location and first five villagers.
-- **PNG photos**, saved in the game's folder.
-- **amiibo card reading on the Switch**, tested with the Joy-Con and the Pro Controller.
+- **Mods:** turn each one on or off in the [Mods](#mods) tab.
+- **Three languages:** Portuguese, English and Spanish.
+
+### NRO builder
+
+- **In the browser or on Windows**, from your own copy of the game, without uploading anything.
+- **Quick updates:** what was already built is kept, and later versions redo only what changed.
 
 ---
 
