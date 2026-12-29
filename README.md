@@ -296,7 +296,7 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 
 ## Tradução Português Brasileiro e Mods
 
-A tradução é um arquivo a parte. Para baixar, clique aqui. Abaixo você confere como instalar.
+A tradução é um arquivo a parte. Para baixar, [clique aqui](https://github.com/user-attachments/files/36986518/ptbr.zip). Abaixo você confere como instalar.
 
 O FallenLeaf aceita mods que trocam arquivos do jogo, nas mesmas pastas `romfs` e `romfs_ext` usadas pelo Luma3DS e pelo Citra. Por padrão, o FallenLeaf não vem com nenhum mod.
 
