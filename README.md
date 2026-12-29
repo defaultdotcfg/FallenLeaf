@@ -58,9 +58,8 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 
 ### Câmeras
 
-- **Quatro na vila:** a original, a clássica do GameCube, com inclinação, a livre, em 360°, e a primeira pessoa.
-- **Primeira pessoa** também em casas, lojas, no acampamento e na rua das lojas. Ao falar com alguém, a câmera do jogo volta sozinha.
-- **Dentro das casas**, o analógico direito gira a câmera.
+- **Quatro modelos:** original fixa, clássica do GameCube com inclinação, livre, e em primeira pessoa, essa sendo controlada com o analógico direito.
+- A **câmera em primeira pessoa** pode ser usada ao ar livre, em casas, lojas, no acampamento e na rua das lojas. Ao falar com alguém, a câmera do jogo volta sozinha.
 
 ### Itens e dia a dia
 
