@@ -297,7 +297,8 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 ## Tradução Português Brasileiro e Mods
 
 A tradução do jogo ainda está em andamento. Textos em inglês podem surgir durante sua partida.
-### Versão atual: v1 [baixe o arquivo aqui](https://github.com/user-attachments/files/36986518/ptbr.zip)
+### Versão atual: v1 
+[Download](https://github.com/user-attachments/files/36986518/ptbr.zip)
 
 Abaixo você confere como instalar.
 
