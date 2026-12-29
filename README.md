@@ -88,7 +88,7 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 - **Perfis e backups:** várias cidades no mesmo cartão, com cópia do save antes de cada mudança.
 - **Editor de personagem:** penteado, rosto, cores e roupas iniciais.
 - **Assistente de cidade nova:** escolha nome, aniversário, mapa, lugar da barraca e os cinco primeiros vizinhos.
-- **Mods:** ligue e desligue cada um pela aba [Mods](#mods).
+- **Mods:** ligue e desligue cada um pela aba [Mods](#tradução-português-brasileiro-e-mods).
 - **Três idiomas:** português, inglês e espanhol.
 
 ### Gerador do NRO
@@ -355,7 +355,7 @@ A tradução do jogo para o **português brasileiro** é um mod opcional, à par
 | Cartas | Ainda em inglês |
 | Mural, Puzzle League e parte da ilha | Ainda em inglês |
 
-O FallenLeaf não oferece o download dela. Quem fizer uma tradução pode instalá-la como qualquer [mod](#mods).
+A instalação é a mesma de qualquer [mod](#tradução-português-brasileiro-e-mods).
 
 ---
 
