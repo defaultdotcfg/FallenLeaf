@@ -58,9 +58,8 @@
 
 ### Cameras
 
-- **Four in town:** the original, the classic GameCube one, which can be tilted, a free 360° camera and first person.
-- **First person** also in houses, shops, at the campsite and on the shopping street. When you talk to someone, the game's own camera comes back by itself.
-- **Inside houses**, the right stick turns the camera.
+- **Four types:** the fixed original, the classic GameCube one with tilt, free, and first person, which is controlled with the right stick.
+- The **first-person camera** can be used outdoors, in houses, shops, at the campsite and on the shopping street. When you talk to someone, the game's own camera comes back by itself.
 
 ### Items and daily life
 
