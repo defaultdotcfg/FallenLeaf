@@ -9,12 +9,19 @@ static class Arquivo {
     static byte[] At(FileStream f, long at, int n) { var b = new byte[n]; if (at < 0 || at + n > f.Length) throw new Falha("danificado", "fim do arquivo"); f.Position = at; int k = 0, r; while (k < n && (r = f.Read(b, k, n - k)) > 0) k += r; return b; }
     static ulong Big(byte[] b, int at) { ulong x = 0; for (int i = 0; i < 8; i++) x = x << 8 | b[at + i]; return x; }
     static bool Open(byte[] n) { return BitConverter.ToUInt32(n, 0x100) == 0x4843434e && (n[0x18f] & 4) != 0; }
-    /// tells one file from another w/o reading all of it: its size and 256 pieces from its first to its last byte. engine.js has the same
+    /// all of the title but what its files hold: the headers w/ the hashes of the rest, the code, and the table of the files' names, places and sizes
+    static byte[] Frente(FileStream f) {
+        Func<long, long> al = x => (x + 63) / 64 * 64; var h = At(f, 0, 0x200);
+        long n = BitConverter.ToUInt32(h, 0x100) == 0x4453434e ? BitConverter.ToUInt32(h, 0x120) * 512L : al(al(al(al(0x2020) + BitConverter.ToUInt32(h, 8)) + BitConverter.ToUInt32(h, 12)) + BitConverter.ToUInt32(h, 16));
+        long files = BitConverter.ToUInt32(At(f, n, 0x200), 0x1b0) * 512L + 0x1000, size = files + BitConverter.ToUInt32(At(f, n + files, 0x28), 0x24);
+        return At(f, n, (int)Math.Min(Math.Min(size, 1 << 26), f.Length - n));
+    }
+    /// tells one file from another w/o reading all of it: its size, 256 pieces from its first to its last byte and its front. engine.js has the same
     public static string Marca(string path) {
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var h = SHA256.Create()) {
             const int N = 256, P = 1 << 14; var b = Encoding.ASCII.GetBytes(f.Length + "\n"); h.TransformBlock(b, 0, b.Length, null, 0);
             for (int i = 0; i < N; i++) { b = At(f, (long)((f.Length - P) / (double)(N - 1) * i), P); h.TransformBlock(b, 0, P, null, 0); }
-            h.TransformFinalBlock(b, 0, 0); return BitConverter.ToString(h.Hash, 0, 8).Replace("-", "").ToLowerInvariant();
+            b = Frente(f); h.TransformFinalBlock(b, 0, b.Length); return BitConverter.ToString(h.Hash, 0, 8).Replace("-", "").ToLowerInvariant();
         }
     }
     /// "base" or "atualizacao"; a Falha when it's neither

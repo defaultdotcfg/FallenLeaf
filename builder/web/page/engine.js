@@ -24,9 +24,13 @@ const kept = {
 export const held = async () => kept.size(await kept.open()), forget = async () => kept.clear(await kept.open());
 const packed = b => new Response(b.stream().pipeThrough(new CompressionStream('gzip'))).blob(), whole = b => new Response(b.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
 const hex = b => [...new Uint8Array(b)].slice(0, 8).map(x => x.toString(16).padStart(2, '0')).join('');
-// tells one file from another w/o reading all of it: its size and 256 pieces from its first to its last byte. Build.cs has the same
+// all of the title but what its files hold: the headers w/ the hashes of the rest, the code, and the table of the files' names, places and sizes
+async function front(file){ const al = x => Math.ceil(x / 64) * 64, at = async (o, n) => new DataView(await file.slice(o, o + n).arrayBuffer()), h = await at(0, 0x200), u = i => h.getUint32(i, true);
+  const n = u(0x100) === 0x4453434e ? u(0x120) * 512 : al(al(al(al(0x2020) + u(8)) + u(12)) + u(16)), files = (await at(n, 0x200)).getUint32(0x1b0, true) * 512 + 0x1000, size = files + (await at(n + files, 0x28)).getUint32(0x24, true);
+  return file.slice(n, n + Math.min(size, 1 << 26)); }
+// tells one file from another w/o reading all of it: its size, 256 pieces from its first to its last byte and its front. Build.cs has the same
 async function mark_of(file){ const N = 256, P = 1 << 14, head = new TextEncoder().encode(file.size + '\n'), at = i => Math.floor((file.size - P) / (N - 1) * i);
-  return hex(await crypto.subtle.digest('SHA-256', await new Blob([head, ...Array.from({ length: N }, (_, i) => file.slice(at(i), at(i) + P))]).arrayBuffer())); }
+  return hex(await crypto.subtle.digest('SHA-256', await new Blob([head, ...Array.from({ length: N }, (_, i) => file.slice(at(i), at(i) + P)), await front(file)]).arrayBuffer())); }
 // those w/ the largest functions, which take the longest whatever their size: they go first, so that none is left alone at the end
 const SLOW = '440 345 344 386 333 264 334 439 336 377 446 415 024 335'.split(' ').map(n => 'code' + n + '.c'), late = n => { const i = SLOW.indexOf(n); return i < 0 ? 99 : i; };
 
