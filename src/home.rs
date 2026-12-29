@@ -72,11 +72,11 @@ fn maker(code: Linked) -> Result<(Kit, Draw), String> {
 }
 
 /// the console's keyboard, none if it was closed w/o an answer
-fn ask(guide: &str, text: &str) -> Option<String> {
+fn ask(guide: &str, text: &str, most: u32) -> Option<String> {
     let (guide, text) = (std::ffi::CString::new(guide).ok()?, std::ffi::CString::new(text).ok()?);
-    let mut out = [0u8; 64];
+    let mut out = [0u8; 128];
     // SAFETY: our own strings, and as much room as told
-    if unsafe { nx_keyboard(guide.as_ptr(), text.as_ptr(), 8, out.as_mut_ptr().cast(), out.len()) } == 0 {
+    if unsafe { nx_keyboard(guide.as_ptr(), text.as_ptr(), most, out.as_mut_ptr().cast(), out.len()) } == 0 {
         return None;
     }
     Some(std::ffi::CStr::from_bytes_until_nul(&out).ok()?.to_string_lossy().into_owned())
@@ -250,8 +250,8 @@ impl Home {
                     // the finger or button that asked is long up
                     presses = Presses { before: !0, ..Presses::default() };
                 }
-                Some(Outcome::Type(guide, text)) => {
-                    menu.typed(ask(guide, &text));
+                Some(Outcome::Type(guide, text, most)) => {
+                    menu.typed(ask(guide, &text, most));
                     // the buttons that closed the keyboard aren't for the menu
                     presses = Presses { before: !0, ..Presses::default() };
                 }

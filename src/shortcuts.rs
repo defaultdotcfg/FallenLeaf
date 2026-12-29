@@ -33,6 +33,22 @@ fn matches(pixels: &[u8], points: &[Point], near: u8, spare: usize) -> bool {
     off.count() <= spare
 }
 
+/// the three tabs along the top. On the first days the cloth is still where the last two will be
+fn tabs(pixels: &[u8]) -> bool {
+    let tab = |x: usize, colour: u32| matches(pixels, &[(x, 8, colour)], 32, 0) || check(&pixels[(8 * 320 + x) * 4..]);
+    matches(pixels, &[(10, 8, 0x7BDB00)], 32, 0) && tab(62, 0xFF69CE) && tab(112, 0x6365FF)
+}
+
+/// the orange button that closes a menu
+fn closes(pixels: &[u8]) -> bool {
+    matches(pixels, &[(310, 8, 0xFFA663)], 32, 0)
+}
+
+/// the tabs are there to be opened, wherever it is: the player's free to walk
+pub fn walks(pixels: &[u8]) -> bool {
+    pixels.len() >= 320 * 240 * 4 && tabs(pixels) && !closes(pixels)
+}
+
 /// which menu a 320x240 RGBA bottom screen shows, none when unsure
 pub fn menu(pixels: &[u8]) -> Option<Menu> {
     if pixels.len() < 320 * 240 * 4 {
@@ -42,13 +58,10 @@ pub fn menu(pixels: &[u8]) -> Option<Menu> {
     if is(&[(20, 223, 0x9CEFEF), (100, 223, 0x9CEFEF), (3, 130, 0xDEA252), (316, 130, 0xA56D31)], 32, 0) {
         return Some(Menu::Chat);
     }
-    // the three tabs along the top. On the first days the cloth is still where the last two will be
-    let tab = |x: usize, colour: u32| is(&[(x, 8, colour)], 32, 0) || check(&pixels[(8 * 320 + x) * 4..]);
-    if !is(&[(10, 8, 0x7BDB00)], 32, 0) || !tab(62, 0xFF69CE) || !tab(112, 0x6365FF) {
+    if !tabs(pixels) {
         return None;
     }
-    // the orange button that closes a menu
-    if is(&[(310, 8, 0xFFA663)], 32, 0) {
+    if closes(pixels) {
         if is(&[(4, 100, 0x31AE42), (3, 130, 0x31AE42), (316, 130, 0x29AE39), (4, 200, 0x21A030)], 44, 1) {
             return Some(Menu::Pockets);
         }
@@ -119,6 +132,14 @@ pub fn blank(pixels: &[u8]) -> bool {
     flat || cloth || plaid(pixels)
 }
 
+/// lying or sitting down the tabs go away and only the cloth stays, w/ the pad's cross and the button to speak on it: all of
+/// that has buttons, so there's nothing to see
+pub fn resting(pixels: &[u8]) -> bool {
+    // (the tabs and the corner's button slide in and out)
+    let icon = |x: usize, y: usize| y < 34 || (y > 162 && x < 58) || (y > 210 && (96..224).contains(&x)) || (y > 200 && x > 282);
+    pixels.len() >= 320 * 240 * 4 && (1..240).step_by(3).all(|y| (1..320).step_by(3).filter(|&x| !icon(x, y)).all(|x| check(&pixels[(y * 320 + x) * 4..])))
+}
+
 /// where to tap for a button on a menu
 pub fn tap(menu: Menu, button: u64) -> Option<(u16, u16)> {
     use Menu::*;
@@ -143,6 +164,20 @@ pub fn tap(menu: Menu, button: u64) -> Option<(u16, u16)> {
     }
 }
 
+/// the legend's arrow to its next page, green when there is one, and the one back
+const NEXT: (u16, u16) = (270, 186);
+const BACK: (u16, u16) = (220, 186);
+
+fn more(pixels: &[u8]) -> bool {
+    [(255, 186), (285, 186)].into_iter().all(|(x, y): (usize, usize)| {
+        let pixel = &pixels[(y * 320 + x) * 4..];
+        pixel[0] < 110 && pixel[1] > 160 && pixel[2] < 110
+    })
+}
+
+/// from one tap to the next
+const PAUSE: u32 = 10;
+
 /// how long a tap lasts, the title reads the screen every other frame
 const FRAMES: u32 = 4;
 
@@ -154,6 +189,11 @@ pub struct Shortcuts {
     tapping: Option<((u16, u16), u32)>,
     /// where to tap once − is let go: w/ + it leaves the port
     minus: Option<(u16, u16)>,
+    /// taps still to come, and the frames till the next one
+    later: Vec<(u16, u16)>,
+    pause: u32,
+    /// how far into the legend's pages it is
+    pages: usize,
 }
 
 impl Shortcuts {
@@ -168,10 +208,33 @@ impl Shortcuts {
         if held & MINUS == 0 && self.tapping.is_none() {
             self.tapping = self.minus.take().map(|at| (at, FRAMES));
         }
-        if pressed != 0 && self.tapping.is_none() {
+        if self.tapping.is_none() && !self.later.is_empty() {
+            self.pause -= 1;
+            if self.pause == 0 {
+                self.tapping = Some((self.later.remove(0), FRAMES));
+                self.pause = PAUSE;
+            }
+        }
+        if pressed != 0 && self.tapping.is_none() && self.later.is_empty() {
             let button = pressed & pressed.wrapping_neg();
-            if let Some(at) = menu(&bottom()).and_then(|menu| tap(menu, button)) {
+            let pixels = bottom();
+            let menu = menu(&pixels);
+            if let Some(mut at) = menu.and_then(|menu| tap(menu, button)) {
                 self.taken |= button;
+                // the legend's pages, one after the other, and closed after the last. The title opens it where it was
+                // left, so it's taken back to the first
+                if (menu, button) == (Some(Menu::Legend), ZL) {
+                    if more(&pixels) {
+                        self.pages += 1;
+                        at = NEXT;
+                    } else if self.pages > 0 {
+                        self.later = vec![BACK; self.pages - 1];
+                        self.later.push(at);
+                        (self.pages, self.pause, at) = (0, PAUSE, BACK);
+                    }
+                } else if menu == Some(Menu::Map) {
+                    self.pages = 0;
+                }
                 match button {
                     MINUS => self.minus = Some(at).filter(|_| held & PLUS == 0),
                     _ => self.tapping = Some((at, FRAMES)),
@@ -247,5 +310,36 @@ mod tests {
         assert_eq!(shortcuts.step(0, || unreachable!()), (0, None));
         // on any other screen it's the title's
         assert_eq!(shortcuts.step(MINUS, || vec![0; 320 * 240 * 4]), (MINUS, None));
+    }
+
+    /// a screen w/ the legend open, painted where it's looked at, w/ a next page or not
+    fn legend(next: bool) -> Vec<u8> {
+        let mut pixels = vec![0; 320 * 240 * 4];
+        let source = std::env::var(if next { "LEGEND1" } else { "LEGEND2" });
+        if let Ok(path) = source {
+            pixels.copy_from_slice(&std::fs::read(path).unwrap()[400 * 240 * 4..]);
+        }
+        pixels
+    }
+
+    #[test]
+    fn the_legend_goes_thru_its_pages_and_closes() {
+        if std::env::var("LEGEND1").is_err() { return }
+        let mut shortcuts = Shortcuts::default();
+        let mut press = |next: bool| {
+            let mut taps = Vec::new();
+            for frame in 0..60 {
+                let (held, touch) = shortcuts.step(if frame < 5 { ZL } else { 0 }, || legend(next));
+                assert_eq!(held, 0);
+                if taps.last() != Some(&touch) { taps.push(touch); }
+            }
+            taps.into_iter().flatten().collect::<Vec<_>>()
+        };
+        assert_eq!(press(true), [NEXT]);
+        assert_eq!(press(false), [BACK, (307, 122)]);
+        // a town w/ one page only, and one w/ three
+        assert_eq!(press(false), [(307, 122)]);
+        assert_eq!((press(true), press(true)), (vec![NEXT], vec![NEXT]));
+        assert_eq!(press(false), [BACK, BACK, (307, 122)]);
     }
 }

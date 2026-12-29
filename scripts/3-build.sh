@@ -22,7 +22,7 @@ aarch64-none-elf-gcc $ARCH -O2 -Wall -D__SWITCH__ -I$DEVKITPRO/libnx/include -c 
 # the driver's own swap, called by cores.c w/o EGL around it
 (cd /work && aarch64-none-elf-ar x $DEVKITPRO/portlibs/switch/lib/libEGL.a drivers_switch_egl_switch.c.o && aarch64-none-elf-objcopy --globalize-symbol=switch_swap_buffers drivers_switch_egl_switch.c.o egl_switch.o) || exit 1
 # the driver's library w/ the GPU's memory from gpumem.c
-aarch64-none-elf-objcopy --redefine-sym memalign=gpu_memalign --redefine-sym free=gpu_free $DEVKITPRO/portlibs/switch/lib/libdrm_nouveau.a /work/lib/libdrm_acnl.a || exit 1
+aarch64-none-elf-objcopy --redefine-sym memalign=gpu_memalign --redefine-sym free=gpu_free --redefine-sym nvAddressSpaceUnmap=gpu_unmap --redefine-sym nvMapClose=gpu_map_close --redefine-sym nvAddressSpaceClose=gpu_space_close $DEVKITPRO/portlibs/switch/lib/libdrm_nouveau.a /work/lib/libdrm_acnl.a || exit 1
 cd /work/app; rm -f target/aarch64-switch-horizon/release/acnl-nx /work/FallenLeaf.nro
 cargo +nightly build --release -Z build-std=std,panic_abort -Z json-target-spec --target /work/t/aarch64-switch-horizon.json > /work/app.log 2>&1
 echo rc=$?

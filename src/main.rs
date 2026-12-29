@@ -15,7 +15,7 @@ use zakuro_common::Screen;
 
 const DIR: &str = "sdmc:/switch/acnl";
 /// what the port is called to the player and on GitHub
-const VERSION: &str = "0.1";
+const VERSION: &str = "0.4.0";
 /// what the GPU runs at in handheld mode, one of the system's own setups each. The CPU stays as it is
 /// the title's plate w/ the date and the time next to the size it draws it, a lot smaller on a TV
 fn clock_size(docked: bool) -> f32 {
@@ -23,10 +23,12 @@ fn clock_size(docked: bool) -> f32 {
 }
 const PROGRAM_ID: u64 = 0x0004_0000_0008_6300;
 
+mod belt;
 mod calls;
 mod camera;
 mod canvas;
 mod given;
+mod extras;
 mod hold;
 mod home;
 mod input;
@@ -34,10 +36,15 @@ mod keyboard;
 mod launcher;
 mod making;
 mod board;
+mod boost;
 mod corner;
+mod clock;
 mod overlay;
+mod items;
+mod museum;
 mod pace;
 mod photo;
+mod pockets;
 mod portrait;
 mod profiles;
 mod save;
@@ -45,6 +52,8 @@ mod modes;
 mod words;
 mod shortcuts;
 mod sound;
+mod mic;
+mod stacks;
 mod town;
 mod window;
 
@@ -70,6 +79,8 @@ extern "C" {
     fn nx_end();
     fn nx_again() -> i32;
     fn nx_close();
+    /// milliseconds since the console was turned on
+    fn nx_since_boot() -> u64;
     fn nx_net_leave();
     fn nx_net_enough();
     fn nx_net_ways() -> i32;
@@ -82,6 +93,7 @@ extern "C" {
     fn nx_loading(on: i32);
     fn nx_reader_core();
     fn nx_stamp(out: *mut std::ffi::c_char, size: usize);
+    fn nx_clock() -> i64;
     fn nx_gpu_memory(out: *mut u32);
     fn nx_codes_open(file: *const std::ffi::c_char, forget: i32);
     fn nx_codes(out: *mut u32);
@@ -192,27 +204,25 @@ fn later(lines: &[String]) {
     unsafe { nx_append(file.as_ptr(), text.as_ptr(), text.len()) }
 }
 
-/// the title's layouts as the port wants them go to the card the first time, a folder that's there already stays as it is
-fn own_mods() -> std::io::Result<()> {
-    let (place, mut left) = (format!("{DIR}/mods/{PROGRAM_ID:016X}"), given::mods());
-    if left.is_empty() || std::path::Path::new(&place).exists() {
-        return Ok(());
-    }
-    let making = format!("{DIR}/mods/novos");
-    let _ = std::fs::remove_dir_all(&making);
-    let mut count = 0;
+/// the files of our own layouts, by name
+fn each_mod(mut left: &'static [u8], mut take: impl FnMut(&str, &'static [u8]) -> std::io::Result<()>) -> std::io::Result<()> {
     while let Some((&size, rest)) = left.split_first() {
         let (name, rest) = rest.split_at(size as usize);
         let (size, rest) = rest.split_at(4);
         let (file, rest) = rest.split_at(u32::from_le_bytes(size.try_into().unwrap()) as usize);
-        let to = format!("{making}/romfs/{}", String::from_utf8_lossy(name));
-        std::fs::create_dir_all(to.rsplit_once('/').unwrap().0)?;
-        std::fs::write(to, file)?;
-        (left, count) = (rest, count + 1);
+        take(&String::from_utf8_lossy(name), file)?;
+        left = rest;
     }
-    // all of them or none, for a card taken out halfway
-    std::fs::rename(&making, &place)?;
-    say(&format!("mods criados: {count} arquivos"));
+    Ok(())
+}
+
+/// our layouts, to the card. Each is one of the menu's switches
+fn own_mods() -> std::io::Result<()> {
+    let mut ours = Vec::new();
+    each_mod(given::mods(), |name, file| Ok(ours.push((name.to_owned(), file))))?;
+    for line in extras::Extras::new(std::path::Path::new(DIR)).settle(&ours)? {
+        say(&line);
+    }
     Ok(())
 }
 
@@ -308,21 +318,32 @@ fn aside(stack: usize, work: impl FnOnce() + Send + 'static) -> std::io::Result<
     Ok(())
 }
 
+/// when the game's last picture was
+static LEFT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
 /// made first on the game's thread, so it goes last: all threads done and all that was opened closed
 struct Closing;
 
 impl Drop for Closing {
     fn drop(&mut self) {
+        let at = Instant::now();
         // SAFETY: a plain call
         unsafe { nx_net_enough() }
         zakuro_fs::image::finish();
         let all = std::mem::take(&mut *ASIDE.lock().unwrap_or_else(|held| held.into_inner()));
         all.into_iter().for_each(|thread| drop(thread.join()));
+        let threads = at.elapsed();
         // SAFETY: on the thread that has the context, nothing draws or uses the network any more
         unsafe {
             nx_gl_one_core();
             nx_append_end();
             nx_close();
+        }
+        if let Some(left) = *LEFT.lock().unwrap_or_else(|held| held.into_inner()) {
+            say(&format!("fechado em {:.2?}: jogo {:.2?}, tarefas {threads:.2?}, video e resto {:.2?}", left.elapsed(), at.duration_since(left), at.elapsed() - threads));
+            // the console's own count goes on from one program to the next
+            // SAFETY: a plain call
+            let _ = std::fs::write(format!("{DIR}/saida.txt"), unsafe { nx_since_boot() }.to_string());
         }
     }
 }
@@ -411,10 +432,12 @@ fn memory(when: &str) {
 fn keep(system: &mut zakuro_core::System, frame: u32) {
     let start = Instant::now();
     match system.save_state() {
-        Ok(state) => {
+        Ok(mut state) => {
             later(&[format!("estado guardado no quadro {frame}: {} MiB em {:.1?}", state.len() >> 20, start.elapsed())]);
             // (the card is slow, the game goes on meanwhile)
+            let folders = zakuro_core::mods::FOLDERS.lock().unwrap().clone().unwrap_or_default();
             let made = aside(256 << 10, move || {
+                extras::seal(&mut state, &extras::signature(&folders));
                 let [new, now, old] = ["estado.novo", "estado.bin", "estado_anterior.bin"].map(|name| home::folder().join(name));
                 if let Err(error) = std::fs::write(&new, state) {
                     return later(&[format!("ERRO ao gravar o estado: {error}")]);
@@ -433,10 +456,21 @@ fn keep(system: &mut zakuro_core::System, frame: u32) {
     }
 }
 
-/// back to the state kept last, whether it did
-fn back(system: &mut zakuro_core::System, frame: u32) -> bool {
+/// back to the state kept last, whether it did. One from other mods stays where it is: the title would hang on its next talk
+fn back(system: &mut zakuro_core::System, frame: u32, extras: &extras::Extras, word: &mut Option<&str>) -> bool {
     let start = Instant::now();
-    let done = std::fs::read(home::folder().join("estado.bin")).map_err(|error| error.to_string()).and_then(|state| system.load_state(&state));
+    let done = std::fs::read(home::folder().join("estado.bin")).map_err(|error| error.to_string()).and_then(|state| {
+        let now = extras::signature(&zakuro_core::mods::FOLDERS.lock().unwrap().clone().unwrap_or_default());
+        let same = match extras::sealed(&state) {
+            Some(then) => then == now,
+            None => extras::signature(&extras.before()) == now,
+        };
+        if !same {
+            *word = Some("Estado salvo com outros mods: ligue os mesmos na aba Mods e abra de novo");
+            return Err("foi salvo com outros mods".to_owned());
+        }
+        system.load_state(&state)
+    });
     later(&[match &done {
         Ok(()) => format!("de volta ao estado guardado, no quadro {frame}, em {:.1?}", start.elapsed()),
         Err(error) => format!("ERRO ao voltar ao estado: {error}"),
@@ -482,7 +516,17 @@ fn run() {
         )
         .with_origins(recomp_generation, addr_of!(recomp_origins) as *const c_void)
     };
+    if let Err(error) = own_mods() {
+        say(&format!("mods: {error}"));
+    }
     let Some(mut menu) = home::Home::choose(code) else { return };
+    let extras = extras::Extras::new(std::path::Path::new(DIR));
+    let folders = extras.folders();
+    let off: Vec<String> = extras.list().into_iter().filter(|extra| !extra.on).map(|extra| extra.key).collect();
+    say(&format!("mods: {} pastas; desligados: {}", folders.len(), if off.is_empty() { "nenhum".to_owned() } else { off.join(", ") }));
+    *zakuro_core::mods::FOLDERS.lock().unwrap() = Some(folders);
+    // the port's own changes are always on, these are here to look for what's to blame when something goes wrong
+    let [stacks_on, museum_on, letters_on, tools_on, clock_on, camera_on, keyboard_on, photos_on, mic_on] = [true; 9];
     let config = Config {
         linked: Some(code),
         update: Some(format!("{DIR}/update.cia").into()),
@@ -495,9 +539,6 @@ fn run() {
     // SAFETY: plain calls
     unsafe { nx_loading(1) }
     zakuro_fs::image::HOLD.store(true, std::sync::atomic::Ordering::Release);
-    if let Err(error) = own_mods() {
-        say(&format!("mods: {error}"));
-    }
     let _ = zakuro_fs::image::READER_STARTS.set(|| unsafe { nx_reader_core() });
     let _ = zakuro_fs::image::FIRST.set(first_pieces);
     // the computer may be off, nothing waits for its answer
@@ -540,9 +581,14 @@ fn run() {
     let forget = std::path::Path::new(&format!("{DIR}/shaders.busy")).exists();
     // SAFETY: b4 the driver compiles anything, a string of our own
     unsafe { nx_codes_open(codes.as_ptr(), forget as i32) }
+    // this file is only on an emulator's card, for the tests on the PC: its GPU's clock never answers
+    let emulated = std::path::Path::new(&format!("{DIR}/emulador.txt")).exists();
     unsafe { nx_gl_start() }
+    if emulated {
+        say("emulador (emulador.txt): janela 3D aberta");
+    }
     // SAFETY: the context was just made current here
-    match unsafe { gpu_clock(&glow::Context::from_loader_function_cstr(|name| nx_gl_proc(name.as_ptr()))) } {
+    match if emulated { None } else { unsafe { gpu_clock(&glow::Context::from_loader_function_cstr(|name| nx_gl_proc(name.as_ptr()))) } } {
         Some(times) => {
             say(&format!("relogio da placa: 1 ns dela sao {times:.3} do console"));
             // SAFETY: an atomic
@@ -592,6 +638,9 @@ fn run() {
             None
         }
     };
+    // the title listens all along, a headset may come later
+    let mut mic = if mic_on { mic::Mic::open() } else { None };
+    system.microphone = mic.as_ref().map(|mic| Box::new(mic.listener()) as _);
     steps.push(("som", opened.elapsed()));
     let run = Instant::now();
     let (mut block, mut counted, mut ran) = (Instant::now(), 0u32, 0u32);
@@ -629,6 +678,11 @@ fn run() {
     let mut corner = corner::Corner::default();
     let mut shortcuts = shortcuts::Shortcuts::default();
     let mut typing = keyboard::Keyboard::default();
+    // how many go in a place once the title's changed for it, and the fossils marked at the museum
+    let (mut stacked, mut museum) = (None::<u32>, museum::Museum::default());
+    let mut clock = clock::Clock::default();
+    // what the player carries, and the frames since something that may open a menu was pressed
+    let (mut keeper, mut place, mut calm) = (pockets::Keeper::default(), pockets::Place::Other, 0u32);
     let (mut before, mut leaving) = (0u64, None::<Instant>);
     let mut pace = pace::Pace::new(Instant::now());
     // how it's drawn, on the dock and off it
@@ -641,10 +695,27 @@ fn run() {
     let mut mixed = false;
     // something's to be said w/ this picture
     let mut saying = false;
+    let mut word = None::<&str>;
+    let mut boost = boost::Boost::new(modes.handheld);
+    // the last picture there's to be, once both + and - were held
+    let mut closing = None::<u32>;
     // which camera is on outdoors, as the last run left it
     let camera_file = format!("{DIR}/camera.txt");
-    let mut camera = camera::Camera::new(camera::View::named(std::fs::read_to_string(&camera_file).unwrap_or_default().trim()));
+    let mut camera = camera::Camera::new(camera::View::named(std::fs::read_to_string(&camera_file).ok().filter(|_| camera_on).unwrap_or_default().trim()));
+    // the rooms' own, and if it's in one where it can be turned
+    // whether they walk where that camera is, the pad's cross is there too, they stand, and the camera's the port's
+    let (mut rooms, mut turns, mut cross, mut stands, mut leads) = (camera::Rooms::default(), false, false, false, false);
     let mut hold = hold::Hold::default();
+    // the belt under the open pockets: its first target, what's asked before a tool is thrown away or what couldn't be done,
+    // the pictures once they're here, and what was drawn last
+    let (mut belt_from, mut throwing, mut couldnt) = (None::<usize>, false, None::<&str>);
+    let (mut belt_pictures, mut belt_coming) = (belt::Pictures::new(), None::<std::sync::mpsc::Receiver<belt::Pictures>>);
+    let mut belted = None;
+    let mut again = belt::Again::default();
+    // a second screen that isn't known
+    let (mut unknown, mut beside, mut visitor) = (false, board::Aside::default(), board::Aside::default());
+    // the red tab's, away from over what it tells
+    let (mut tells, mut away, mut gone, mut fingered) = (false, board::Away::default(), false, false);
     system.gpu.gl_clock(clock_size(docked));
     system.gpu.gl_scale(sized(&modes, docked));
     // SAFETY: on the thread that has the context
@@ -704,12 +775,18 @@ fn run() {
             }
             // w/ L the game is kept as it is, w/ R it goes back to that
             let pressed = held & !before;
-            if pressed & input::nx::L != 0 {
+            if pressed & input::nx::L != 0 && !keeper.changing() {
                 keep(&mut system, frame);
                 pace = pace::Pace::new(Instant::now());
-            } else if pressed & input::nx::R != 0 && back(&mut system, frame) {
+            } else if pressed & input::nx::R != 0 && back(&mut system, frame, &extras, &mut word) {
                 (typing, shortcuts, picker, latch) = Default::default();
                 (found, chart, empty, dialog, standing) = (None, None, false, true, None);
+                (unknown, tells) = (false, false);
+                (keeper, place) = (Default::default(), pockets::Place::Other);
+                (again, belt_from, throwing, couldnt) = (Default::default(), None, false, None);
+                (stacked, museum) = Default::default();
+                // a state has its own time, it goes on from there
+                clock = Default::default();
                 latest.clear();
                 corner.turn();
                 pace = pace::Pace::new(Instant::now());
@@ -718,18 +795,22 @@ fn run() {
         }
         asked += (held & !before & input::nx::A != 0) as u32;
         let pressed = held & !before & (input::nx::A | input::nx::B | input::nx::X | input::nx::Y) != 0;
+        let down = held & !before & !(input::nx::STICK_L | input::nx::STICK_R);
         before = held;
-        // both for a second, so neither alone ever leaves
+        // both for a moment, so neither alone ever leaves
         let both = input::nx::PLUS | input::nx::MINUS;
         leaving = (held & both == both).then(|| leaving.unwrap_or(started));
-        if leaving.is_some_and(|since| since.elapsed() >= Duration::from_secs(1)) {
+        if leaving.is_some_and(|since| since.elapsed() >= Duration::from_millis(400)) && closing.is_none() {
             // SAFETY: a plain call
-            say(if unsafe { nx_again() } != 0 { "de volta ao menu" } else { "saindo: este carregador nao abre o menu de novo" });
-            break;
+            let again = unsafe { nx_again() } != 0;
+            say(if again { "de volta ao menu" } else { "saindo: este carregador nao abre o menu de novo" });
+            // the console takes a while to read the program again, w/ nothing on the screen
+            word = again.then_some("Voltando ao menu...");
+            closing = Some(frame + 3);
         }
         // L, R, ZL and ZR on a menu that only has icons for something tap them
         // the title's own keyboard brings up the system's, what's typed there is tapped in
-        if found.is_some_and(|found| found.map) {
+        if found.is_some_and(|found| found.picks()) {
             let way = |held: u64, sticks: i32| match () {
                 _ if held & input::nx::LEFT != 0 || sticks < -16000 => 1u64 << 40,
                 _ if held & input::nx::RIGHT != 0 || sticks > 16000 => 1 << 41,
@@ -747,16 +828,76 @@ fn run() {
             if pressed & input::nx::A != 0 {
                 tapping = 8;
             }
+            // (the van's question only takes a finger)
+            if found.is_some_and(|found| found.van) && down & input::nx::B != 0 {
+                (pick, tapping) = (0, 8);
+            }
             // none of these reach the title here
             swallowed |= held & (input::nx::A | input::nx::LEFT | input::nx::RIGHT | input::nx::UP | input::nx::DOWN);
             sticks[..2].fill(0);
+        } else if found.is_some_and(|found| found.orders()) {
+            // the van's button, the player's free to walk
+            if down & input::nx::X != 0 {
+                tapping = 8;
+            }
+            (pick, last) = (1, held & input::nx::A);
+            swallowed |= held & input::nx::X;
         } else {
             (pick, tapping, last) = (1, 0, held & input::nx::A);
         }
+        // the console's time set anew while playing
+        // SAFETY: a plain call
+        if let Some(now) = (clock_on && frame % 60 == 0).then(|| unsafe { nx_clock() }).filter(|&now| now > 0) {
+            if let Some(to) = clock.step(now * 1000, system.clock()) {
+                later(&[format!("relogio do console mudou {} min, o do jogo vai junto, no quadro {frame}", (to as i64 - system.clock() as i64) / 60_000)]);
+                system.set_clock(to);
+            }
+        }
+        // its table of items comes a while after the title does
+        if stacks_on && stacked.is_none() && (frame % 30 == 0 || place != pockets::Place::Other) {
+            let (done, line) = stacks::change(&mut system);
+            stacked = done.then_some(stacks::MOST);
+            if let Some(line) = line {
+                later(&[format!("{line}, no quadro {frame}")]);
+            }
+        }
+        // the owl's questions come w/ the fossils marked, the answer's what's picked then
+        let marks = {
+            let asked = museum_on && found.and_then(|found| found.board) == Some(board::Board::Choose) && !targets.is_empty();
+            let memory = std::cell::RefCell::new(&mut system.memory);
+            museum.step(asked, place == pockets::Place::Free, &latest, || pockets::Keeper::pockets(|at, out| memory.borrow_mut().read_bytes(at, out)), |at| pockets::has(&mut |at, out: &mut [u8]| memory.borrow_mut().read_bytes(at, out), at))
+        };
+        let touching = finger[0] >= 0;
+        let was_gone = gone;
+        gone = away.step(tells, down != 0 || touching && !fingered, down & input::nx::A != 0 && picker.pick > 1 && picker.pick + 4 < belt_from.unwrap_or(targets.len()));
+        fingered = touching;
         let board_tap = match found.and_then(|found| found.board) {
+            // it's being opened again
+            Some(shown) if again.on() => {
+                picker.step(shown, &targets, [false; 7]);
+                None
+            }
+            // the press that brings the board back does nothing else
+            Some(shown) if gone || was_gone => {
+                swallowed |= held;
+                sticks[..2].fill(0);
+                picker.step(shown, &targets, [false; 7])
+            }
+            Some(shown) if !matches!(marks, museum::Marks::Nothing) => {
+                picker.step(shown, &targets, [false; 7]);
+                swallowed |= held;
+                sticks[..2].fill(0);
+                match marks {
+                    museum::Marks::Marking(tap) => tap,
+                    _ => {
+                        picker.pick = targets.len() - 1;
+                        None
+                    }
+                }
+            }
             // a menu of the title's over it takes the buttons itself
             Some(shown) if targets.is_empty() => {
-                picker.step(shown, &targets, std::array::from_fn(|i| held & [input::nx::LEFT, input::nx::RIGHT, input::nx::UP, input::nx::DOWN, input::nx::A, input::nx::B][i] != 0));
+                picker.step(shown, &targets, std::array::from_fn(|i| held & [input::nx::LEFT, input::nx::RIGHT, input::nx::UP, input::nx::DOWN, input::nx::A, input::nx::B, input::nx::Y][i] != 0));
                 None
             }
             Some(shown) => {
@@ -768,13 +909,56 @@ fn run() {
                     held & DOWN != 0 || sticks[1] < -16000,
                     held & A != 0,
                     held & B != 0,
-                ]);
+                    held & Y != 0,
+                ].map(|on| on && !throwing));
+                if picker.carrying() {
+                    swallowed |= held;
+                }
                 let clock = shown.clock();
                 swallowed |= held & (A | LEFT | RIGHT | UP | DOWN | if clock { B } else { 0 });
                 sticks[..2].fill(0);
-                tap
+                let on = belt_from.and_then(|from| picker.pick.checked_sub(from)).filter(|_| !picker.carrying());
+                if down != 0 {
+                    couldnt = None;
+                }
+                throwing &= on.is_some();
+                // asked whether to throw it away: Y does, B doesn't, and there's nothing else to press
+                let asked = throwing;
+                if asked {
+                    throwing = down & B == 0;
+                    swallowed |= held;
+                    (sticks, finger) = ([0; 4], [-1; 2]);
+                }
+                if let Some(on) = on.filter(|_| down & Y != 0 && down & B == 0 || down & A != 0 && !asked) {
+                    use pockets::{Ask, Keeper, EMPTY};
+                    let (belt, _) = Keeper::belt(|at, out| system.memory.read_bytes(at, out));
+                    let ask = match () {
+                        _ if down & A != 0 && !asked => Some(if belt[on] == EMPTY { Ask::Take } else { Ask::Back }),
+                        // twice, it's gone for good
+                        _ if belt[on] == EMPTY || !pockets::belongs(belt[on]) => None,
+                        _ if std::mem::take(&mut throwing) => Some(Ask::Throw),
+                        _ => {
+                            throwing = true;
+                            None
+                        }
+                    };
+                    if let Some(ask) = ask {
+                        let memory = std::cell::RefCell::new(&mut system.memory);
+                        let done = Keeper::rearrange(|at, out| memory.borrow_mut().read_bytes(at, out), |at, bytes| memory.borrow_mut().write_bytes(at, bytes), on, ask);
+                        match (done, ask) {
+                            (Ok(()), Ask::Throw) => {}
+                            (Ok(()), _) => again.start(),
+                            (Err(why), _) => couldnt = Some(why),
+                        }
+                        later(&[format!("cinto: {ask:?} no lugar {on}, {done:?}, no quadro {frame}")]);
+                    }
+                }
+                swallowed |= if on.is_some() { held & Y } else { 0 };
+                // (under the screen's end there's nothing to tap)
+                tap.filter(|tap| tap.1 < 240)
             }
             None => {
+                throwing = false;
                 picker.leave();
                 None
             }
@@ -782,9 +966,16 @@ fn run() {
         // a press that did something here isn't another one for what comes up next
         swallowed &= held;
         held &= !swallowed;
+        if again.on() {
+            (held, sticks, finger) = (match again.step() {
+                belt::Press::Nothing => 0,
+                belt::Press::B => input::nx::B,
+                belt::Press::X => input::nx::X,
+            }, [0; 4], [-1; 2]);
+        }
         let typing_now = typing.hidden();
         // Up held outdoors: the other camera. A short one goes to the title once it's let go
-        match camera.up(held & input::nx::UP != 0, walking && !typing_now && found.is_none() && held & input::nx::STICK_L == 0) {
+        match camera.up(held & input::nx::UP != 0, camera_on && walking && !typing_now && found.is_none() && held & input::nx::STICK_L == 0) {
             camera::Up::Through => {}
             camera::Up::Kept => held &= !input::nx::UP,
             camera::Up::Late => held |= input::nx::UP,
@@ -801,12 +992,15 @@ fn run() {
             let memory = std::cell::RefCell::new(&mut system.memory);
             camera.step(|at, out| memory.borrow_mut().read_bytes(at, out), |at, line| memory.borrow_mut().write_bytes(at, line));
         }
-        let (flat, away) = camera.flat();
-        system.gpu.gl_flatten(flat, away);
+        let (flat, away, round) = {
+            let (town, away) = camera.flat();
+            rooms.flat().map_or((town, away, 0.0), |(flat, near, round)| (flat.max(town), near, round))
+        };
+        system.gpu.gl_flatten(flat, away, round);
         // what its field holds
         let field = keyboard::read(|at, out| system.memory.read_bytes(at, out));
-        let ours = typing.step(held, &field, || if typing_now || latest.is_empty() { system.read_screen(Screen::Bottom) } else { latest.clone() }, type_in);
-        system.hush(typing.quiet());
+        let ours = if !keyboard_on { keyboard::Input::Player } else { typing.step(held, &field, || if typing_now || latest.is_empty() { system.read_screen(Screen::Bottom) } else { latest.clone() }, type_in) };
+        system.hush(typing.quiet() || again.on());
         if let Some((at, text)) = typing.take_write() {
             system.memory.write_bytes(at, &text);
         }
@@ -815,12 +1009,41 @@ fn run() {
             keyboard::Input::Player => shortcuts.step(held, || system.read_screen(Screen::Bottom)),
             keyboard::Input::Ours(tap) => (0, tap),
         };
+        // everywhere but in the town the right stick has the camera, and Up is for looking thru one's own eyes. The rest of the pad
+        // does nothing where the title has its cross, and has the tools elsewhere
+        let held = {
+            use input::nx::{DOWN, LEFT, RIGHT, UP};
+            let memory = std::cell::RefCell::new(&mut system.memory);
+            let stick = input::stick(sticks[2], sticks[3]);
+            let town = camera.town(walking);
+            leads = camera_on && rooms.step(town, turns || town.0 || rooms.in_town() && walking, stands, held & UP != 0, stick, |at, out| memory.borrow_mut().read_bytes(at, out), |at, bytes| memory.borrow_mut().write_bytes(at, bytes));
+            system.gpu.gl_look(rooms.look);
+            if !leads { held } else if cross { held & !(LEFT | RIGHT | UP | DOWN) } else { held & !UP }
+        };
+        // a menu that's about to open sees the pockets as they are
+        calm = if held & (input::nx::X | input::nx::PLUS | input::nx::MINUS) != 0 || tapped.is_some() || finger[0] >= 0 { 0 } else { calm.saturating_add(1) };
+        let held = {
+            use input::nx::{DOWN, LEFT, RIGHT};
+            // 1900 began on a monday
+            keeper.loose = !tools_on;
+            keeper.contest = system.clock() / 86_400_000 % 7 == 5;
+            let memory = std::cell::RefCell::new(&mut system.memory);
+            let here = if calm < 30 && place == pockets::Place::Free && !keeper.changing() { pockets::Place::Other } else { place };
+            let (pad, done) = keeper.step(|at, out| memory.borrow_mut().read_bytes(at, out), |at, bytes| memory.borrow_mut().write_bytes(at, bytes), here, [LEFT, RIGHT, DOWN].map(|way| tools_on && !cross && held & way != 0), stacked);
+            if let Some(done) = done {
+                later(&[format!("{done}, no quadro {frame}")]);
+            }
+            // while a tool's being taken the title gets nothing else
+            let held = if keeper.changing() { held & (LEFT | RIGHT | DOWN) } else { held };
+            // (w/o tools, and in such a room, they're all the title's)
+            [LEFT, RIGHT, DOWN].iter().zip(pad).filter(|_| tools_on && !cross).fold(held, |held, (way, on)| if on { held } else { held & !way })
+        };
         if ours != keyboard::Input::Player {
             (finger, sticks) = ([-1; 2], [0; 4]);
         }
         // the title takes its photo on both, this is the same moment
         const BOTH: u64 = input::nx::L | input::nx::R;
-        match photo.step(held & BOTH == BOTH) {
+        match photo.step(photos_on && held & BOTH == BOTH) {
             photo::Do::Nothing => {}
             photo::Do::Big => system.gpu.gl_scale(modes::Modes::most(docked)),
             photo::Do::Take => {
@@ -856,6 +1079,13 @@ fn run() {
                 }
             }
         }
+        // (closed and opened again behind its last picture)
+        let seen = seen.filter(|bottom| {
+            if again.on() {
+                again.look(shortcuts::walks(bottom), overlay::find(bottom).and_then(|found| found.board) == Some(board::Board::Pockets));
+            }
+            !again.on()
+        });
         if let Some(bottom) = seen {
             let sought = if bottom != latest { overlay::find(&bottom) } else { None };
             let seen = if sought.is_none() && bottom != latest { overlay::chart(&bottom) } else { None };
@@ -863,35 +1093,74 @@ fn run() {
             if bottom != latest && !hold.keeps(sought.is_none() && seen.is_none()) {
                 found = sought;
                 // indoors there's only the icons, all of them on buttons
-                empty = shortcuts::blank(&bottom) || (found.is_none() && seen.is_none() && shortcuts::menu(&bottom) == Some(shortcuts::Menu::Bare));
+                empty = shortcuts::blank(&bottom) || shortcuts::resting(&bottom) || (found.is_none() && seen.is_none() && shortcuts::menu(&bottom) == Some(shortcuts::Menu::Bare));
                 if seen.is_some() != chart.is_some() {
                     corner.turn();
                 }
                 chart = seen;
-                walking = chart.is_some() && shortcuts::menu(&bottom).is_some();
+                place = match found.and_then(|found| found.board) {
+                    Some(board) if board.bag() => pockets::Place::Bag,
+                    _ if shortcuts::walks(&bottom) => pockets::Place::Free,
+                    _ => pockets::Place::Other,
+                };
+                cross = camera::Rooms::turns(&bottom);
+                turns = cross || shortcuts::menu(&bottom) == Some(shortcuts::Menu::Bare);
+                // (lying or sitting down the tabs go away)
+                stands = shortcuts::menu(&bottom).is_some();
+                walking = chart.is_some() && !turns && shortcuts::menu(&bottom).is_some();
                 if let Some(board) = found.and_then(|found| found.board) {
                     targets = board::targets(board, &bottom);
+                    if !letters_on {
+                        targets.iter_mut().for_each(|target| target.to = None);
+                    }
+                    belt_from = (board == board::Board::Pockets && tools_on && !targets.is_empty()).then_some(targets.len());
+                    if belt_from.is_some() {
+                        targets.extend(belt::targets());
+                    }
+                    if board == board::Board::Pockets {
+                        board::grabs(&mut targets, &pockets::Keeper::pockets(|at, out| system.memory.read_bytes(at, out)));
+                    }
                     cut_out = board::cut_out(board, &bottom);
                 }
                 dialog = overlay::waiting(&bottom);
+                tells = found.is_some_and(|found| found.board == Some(board::Board::Card)) && board::telling(&bottom);
+                let was = std::mem::replace(&mut unknown, !(empty || dialog || found.is_some() || chart.is_some() || shortcuts::menu(&bottom).is_some() || shortcuts::walks(&bottom)));
+                if unknown {
+                    cut_out = board::cut_out(board::Board::Aside, &bottom);
+                    if !was {
+                        later(&[format!("segunda tela sem nome, ao lado, no quadro {frame}")]);
+                    }
+                }
                 latest = bottom;
                 looks += 1;
             }
         }
         corner.step(empty || found.is_some() || typing.hidden(), pressed);
         looking += at.elapsed().as_secs_f64();
-        let shown = if empty || typing.hidden() || found.is_some() || chart.is_some() || !corner.shown() { 1 } else { layout };
+        let pushed = sticks[..2].iter().any(|at| at.unsigned_abs() > 12000);
+        // the right stick puts it away or makes it large, as it does the corner
+        let beside = beside.step(unknown, pushed) && !typing.hidden() && corner.shown() && layout == 0;
+        let shown = if beside || empty || typing.hidden() || found.is_some() || chart.is_some() || !corner.shown() { 1 } else { layout };
         let map = chart.filter(|_| corner.shown() && layout != 1).map(|from| overlay::Found::chart(from, match layout {
             2 => overlay::Place::Middle,
             _ if docked => overlay::Place::Least,
             _ => overlay::Place::Low,
         }));
-        let over = found.or(map).filter(|_| !typing.hidden());
+        let over = found.or(map).or(beside.then_some(overlay::Found::ASIDE)).filter(|_| !typing.hidden() && !gone);
+        // the line about who's in the van leaves once the player walks
+        let orders = over.is_some_and(|over| over.orders());
+        let read = !visitor.step(orders, pushed) && orders;
+        let over = over.map(|over| if read { over.button() } else { over });
+        window.above.set(over.and_then(|over| over.board).is_some_and(board::Board::bag) && board::message(|at, out| system.memory.read_bytes(at, out)));
         // a finger on what was laid over the top screen is one on the box it came from
         let touch = input::touch(finger, shown, latch.dragging()).or_else(|| {
             let finger = finger?;
-            if over?.board.is_some() {
-                return board::touch(finger);
+            if let Some(board) = over?.board {
+                // the belt's under it: a finger goes there first, its buttons do the rest
+                if let (Some(from), Some(on), false) = (belt_from, belt::touched(finger), window.above.get()) {
+                    picker.pick = from + on;
+                }
+                return board::touch(finger, board, window.above.get());
             }
             over?.cuts.iter().flatten().find_map(|cut| cut.touch(finger))
         });
@@ -901,18 +1170,18 @@ fn run() {
             0 => tapped,
             _ => {
                 tapping -= 1;
-                Some(overlay::MAP_TAPS[pick])
+                found.and_then(|found| found.tap(pick))
             }
         };
         hold.step(tapped.or(touch), found.is_some_and(|found| found.board.is_some()), chart.is_some(), held & (input::nx::B | input::nx::X) != 0);
         let (circle_x, circle_y) = input::stick(sticks[0], sticks[1]);
-        // the free camera has the right stick, the title's own C-stick does next to nothing outdoors
+        // the rooms' camera has the right stick, and the GameCube title's, the title's own C-stick does next to nothing outdoors
         let turn = input::stick(sticks[2], sticks[3]);
-        let free = camera.view == camera::View::Free && walking;
-        if free {
+        let around = camera.view != camera::View::Title && walking;
+        if around {
             camera.look(turn);
         }
-        let (c_stick_x, c_stick_y) = if free { (0.0, 0.0) } else { turn };
+        let (c_stick_x, c_stick_y) = if around || leads { (0.0, 0.0) } else { turn };
         system.set_input(InputState {
             buttons: PadState::from_bits_truncate(latch.buttons(input::buttons(held))),
             circle_x,
@@ -950,6 +1219,12 @@ fn run() {
         if let Some(sound) = &mut sound {
             sound.push(&made);
         }
+        // a scene that's too much for the speed picked has the next one for as long as it lasts
+        if let Some(which) = boost.step(modes.handheld, !docked, || system.gpu.gl_lately()) {
+            let at = Instant::now();
+            let said = speed(which);
+            later(&[format!("cena pesada ou leve: {said}, em {:.1?}, no quadro {frame}", at.elapsed())]);
+        }
         // what the title sent goes out right away
         if let Some(room) = &mut member {
             room.pump();
@@ -957,16 +1232,52 @@ fn run() {
         emulating += at.elapsed().as_secs_f64();
         let at = Instant::now();
         counted += 1;
-        if std::mem::take(&mut saying) {
+        if counted % 120 == 0 {
+            if let Some(told) = mic.as_mut().and_then(mic::Mic::told) {
+                later(&[format!("{told}, no quadro {frame}")]);
+            }
+        }
+        if std::mem::take(&mut saying) | word.is_some() {
+            let word = word.take();
             if let Some(plates) = &mut plates {
                 plates.fit(tall);
-                let (pixels, wide, high) = plates.plate(&modes.told(docked, tall));
+                let (pixels, wide, high) = plates.plate(&word.map_or_else(|| modes.told(docked, tall), |word| words::t(word).to_owned()));
                 window.tell(Some((&pixels, wide, high)));
-                (told, telling) = (Some(Instant::now() + Duration::from_secs(2)), telling + 1);
+                (told, telling) = (Some(Instant::now() + Duration::from_secs(if word.is_some() { 5 } else { 2 })), telling + 1);
+            }
+        }
+        // the belt under the pockets, drawn anew when something of it changed
+        if over.and_then(|over| over.board) == Some(board::Board::Pockets) && tools_on {
+            if belt_pictures.is_empty() && belt_coming.is_none() {
+                let (send, coming) = std::sync::mpsc::channel();
+                let _ = aside(512 << 10, move || drop(send.send(belt::pictures(&format!("{DIR}/update.cia"), &format!("{DIR}/cinto.bin")))));
+                belt_coming = Some(coming);
+            }
+            if let Some(Ok(all)) = belt_coming.as_ref().map(|coming| coming.try_recv()) {
+                belt_pictures = all;
+            }
+            let (belt, hand) = pockets::Keeper::belt(|at, out| system.memory.read_bytes(at, out));
+            let on = belt_from.and_then(|from| picker.pick.checked_sub(from)).and_then(|on| belt.get(on));
+            let lines = match on {
+                _ if couldnt.is_some() => [couldnt.unwrap(), ""],
+                Some(_) if throwing => ["Jogar fora de vez?", "Y: sim. B: cancelar."],
+                Some(&pockets::EMPTY) => ["A: pôr uma ferramenta", "A primeira que houver nos bolsos."],
+                Some(&item) if pockets::belongs(item) => ["A: devolver ao bolso", "Y: jogar fora"],
+                _ => ["Cinto de ferramentas", "Troque com esquerda e direita."],
+            };
+            let now = Some((belt, hand, lines, tall, belt_pictures.len()));
+            if now != belted {
+                if let Some(plates) = &mut plates {
+                    plates.fit(tall);
+                    let (pixels, wide, high) = belt::draw(plates, &belt_pictures, &belt, hand, lines.map(words::t));
+                    window.belt(Some((&pixels, wide, high)));
+                    telling += 1;
+                }
+                belted = now;
             }
         }
         // the title draws every other frame, the ones between have nothing new to put up
-        let now = (system.screen_buffer(Screen::Top), shown, over.is_some(), (pick, picker.pick, layout), looks * (over.is_some() || shown != 1) as u32, telling);
+        let now = (system.screen_buffer(Screen::Top), shown, over.is_some(), (pick, picker.pick, layout + if window.above.get() { 16 } else { 0 } + if read { 32 } else { 0 }), looks * (over.is_some() || shown != 1) as u32, telling);
         still = if standing == Some(now) { still + 1 } else { 0 };
         // the second screen's pictures fall between the top one's: they go up together, twice as many don't fit
         stood += 1;
@@ -976,7 +1287,8 @@ fn run() {
         } else if still == 0 || still % 8 == 0 {
             stood = 0;
             let whole = over.is_some_and(|found| found.board.is_some());
-            window.show(&mut system, shown, &latest, looks, over.map(|found| (found, if whole { &cut_out[..] } else { &latest[..] })), targets.get(picker.pick).copied().filter(|_| whole), pick);
+            let cleaned = over.and_then(|found| found.cleaned(&latest));
+            window.show(&mut system, shown, &latest, looks, over.map(|found| (found, if whole { &cut_out[..] } else { cleaned.as_deref().unwrap_or(&latest) })), targets.get(picker.pick).copied().filter(|_| whole && !window.above.get()), pick);
             // SAFETY: a plain call
             unsafe { nx_gl_swap() }
             standing = Some(now);
@@ -1011,8 +1323,8 @@ fn run() {
         let ended = outcome != FrameOutcome::Completed;
         if frame == 1 || frame == 10 || frame % 300 == 0 || ended {
             let fps = counted as f64 / block.elapsed().as_secs_f64();
-            let (mut pool, mut handed) = ([0u32; 5], [0u32; 4]);
-            // SAFETY: five numbers and three
+            let (mut pool, mut handed) = ([0u32; 6], [0u32; 4]);
+            // SAFETY: six numbers and three
             unsafe {
                 nx_gpu_memory(pool.as_mut_ptr());
                 nx_gl_handed(handed.as_mut_ptr());
@@ -1024,8 +1336,8 @@ fn run() {
             let report = system.gpu.gl_report();
             let (took, clocks, shown_size) = (system.gpu.gl_took(), speeds(), window_size());
             // sleep may have it back at the usual one
-            if !docked && clocks[1] > 0 && clocks[1].abs_diff(modes.mode().mhz) > 12 {
-                later(&[format!("placa a {} MHz em vez de {}: {}", clocks[1], modes.mode().mhz, speed(modes.handheld))]);
+            if !docked && clocks[1] > 0 && clocks[1].abs_diff(modes::MODES[boost.now].mhz) > 12 {
+                later(&[format!("placa a {} MHz em vez de {}: {}", clocks[1], modes::MODES[boost.now].mhz, speed(boost.now))]);
             }
             let lines = [
                 format!("quadro {frame}: {outcome:?}, {fps:.1} fps, {}", system.status_line()),
@@ -1037,10 +1349,10 @@ fn run() {
                 ),
                 format!("olhar a segunda tela {looking:.2}s, {looks} imagens novas dela | quadros sem imagem nova {skipped}"),
                 format!("A apertado {asked} vezes, {given} chegaram ao jogo | segunda tela: {:?} mapa {} vazia {empty} teclado {}", found.map(|found| (found.board, found.map)), chart.is_some(), typing.hidden()),
-                format!("memoria da placa: {} MiB em uso, {} esperando, {} reaproveitados, {} novos, escritas atrasadas {}", pool[0], pool[1], pool[2], pool[3], pool[4]),
+                format!("memoria da placa: {} MiB em uso, {} esperando, {} reaproveitados, {} novos, escritas atrasadas {}, enderecos segurados {}", pool[0], pool[1], pool[2], pool[3], pool[4], pool[5]),
                 format!(
-                    "desempenho: {}, perfil {}, janela {}x{}, escala {}x, placa {} MHz medidos, imagem na placa {:.1} ms (cena {:.1} e janela {:.1}, pior cena {:.1}, limite 33.3), camera {}{}",
-                    if docked { "na base" } else { "portatil" }, if docked { "da base" } else { modes.mode().key }, shown_size[0], shown_size[1], sized(&modes, docked), clocks[1], took[0] + took[1], took[0], took[1], took[2], camera.view.name(), if std::mem::take(&mut mixed) { ", MUDOU no meio deste bloco" } else { "" }
+                    "desempenho: {}, perfil {}, janela {}x{}, escala {}x, placa {} MHz medidos, imagem na placa {:.1} ms (cena {:.1} e janela {:.1}, pior cena {:.1}, limite 33.3), acelerou {} vezes, camera {}{}",
+                    if docked { "na base" } else { "portatil" }, if docked { "da base" } else { modes.mode().key }, shown_size[0], shown_size[1], sized(&modes, docked), clocks[1], took[0] + took[1], took[0], took[1], took[2], boost.told(), camera.view.name(), if std::mem::take(&mut mixed) { ", MUDOU no meio deste bloco" } else { "" }
                 ),
                 speeds_line(clocks),
                 codes_line(),
@@ -1074,15 +1386,17 @@ fn run() {
         if std::env::var_os("ACNL_TRACE").is_some() && frame <= 900 && (frame % 20 == 0 || started.elapsed().as_secs() >= 1) {
             say(&format!("trace quadro {frame}: {:.2?}", started.elapsed()));
         }
-        if ended {
+        if ended || closing.is_some_and(|last| frame >= last) {
             break;
         }
         // never faster than the console it comes from
         std::thread::sleep(pace.wait(Instant::now()));
     }
     let secs = run.elapsed().as_secs_f64();
+    *LEFT.lock().unwrap_or_else(|held| held.into_inner()) = Some(Instant::now());
     RUNNING.store(false, std::sync::atomic::Ordering::Relaxed);
     drop(sound);
+    drop(mic);
     // SAFETY: on the thread that has the context
     unsafe {
         nx_gl_one_core();
@@ -1100,6 +1414,8 @@ fn run() {
 
 fn main() {
     unsafe { nx_mark(c"2 main do Rust".as_ptr()) }
+    // SAFETY: a plain call
+    let started = unsafe { nx_since_boot() };
     unsafe { nx_begin() }
     unsafe { nx_mark(c"3 console aberto".as_ptr()) }
     unsafe { nx_mark(c"4 antes de criar a pasta".as_ptr()) }
@@ -1116,6 +1432,11 @@ fn main() {
         say(&format!("PANIC: {info}"));
         unsafe { nx_net_leave() }
     }));
+    let left = format!("{DIR}/saida.txt");
+    if let Some(left) = std::fs::read_to_string(&left).ok().and_then(|text| text.trim().parse::<u64>().ok()) {
+        say(&format!("o console levou {} ms para abrir o programa de novo", started.saturating_sub(left)));
+    }
+    let _ = std::fs::remove_file(left);
     // the recompiled code runs on this thread and needs more stack than the main one has
     unsafe { nx_mark(c"7 antes de criar a thread".as_ptr()) }
     match std::thread::Builder::new().stack_size(8 << 20).spawn(run) {

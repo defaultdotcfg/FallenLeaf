@@ -453,6 +453,10 @@ fn slim(mut text: String) -> String {
             }
         }
     }
+    // (one that was kept has it as it was then)
+    if let (Some(start), Some(main)) = (text.find("vec4 unrolled(vec4 p) {"), text.find("void main() {")) {
+        text.replace_range(start..main, UNROLLED);
+    }
     // what reads the title's camera can have its town flat
     if text.contains("floats[90") && text.contains("floats[86") && !text.contains("unrolled(") {
         if let (Some(main), Some(_)) = (text.find("void main() {"), text.find(PLACED)) {
@@ -480,16 +484,28 @@ const UNROLLED: &str = r#"vec4 unrolled(vec4 p) {
     vec4 world = vec4(dot(uintBitsToFloat(attributes[0]), p), dot(uintBitsToFloat(attributes[1]), p), dot(uintBitsToFloat(attributes[2]), p), 1.0);
     vec4 rest = uintBitsToFloat(attributes[7]);
     vec2 up = rest.xy;
+    float town = rest.w;
     vec2 on = vec2(-up.y, up.x);
-    float along = atan(dot(world.yz, on), dot(world.yz, up)) * 488.92398;
+    float along = atan(dot(world.yz, on), dot(world.yz, up)) * town;
     // what's across the cylinder from there would be both far left and far right: gone from 150 degrees on
     gl_ClipDistance[0] = dot(world.yz, up) + 0.866 * length(world.yz);
-    float high = length(world.yz) - 488.92398;
+    float high = length(world.yz) - town;
+    // the title leaves out the squares of the town it takes to be over the horizon, and laid out flat there's none: where the
+    // next one isn't there the sea goes on to where it's too far to tell. See Flat::open for what the bits are
+    uint open = pad[1] >> 1;
+    if (open != 0u && high < -72.0) {
+        float much = 750.0 * (1.0 - rest.z * town);
+        vec2 corner = vec2(float(open >> 3 & 7u), float(open >> 6 & 7u)) * 512.0;
+        float inside = mod(atan(world.z, world.y) * town - corner.y + 256.0, 3072.0) - 256.0;
+        if ((open & 1u) != 0u && world.x < corner.x + 4.0) world.x -= much;
+        if ((open & 2u) != 0u && world.x > corner.x + 508.0) world.x += much;
+        if ((open & 4u) != 0u && inside > 508.0) along += much;
+    }
     float turn = along * rest.z;
     float half_turn = turn * 0.5;
     float a = abs(turn) < 1e-3 ? 1.0 : sin(turn) / turn;
     float b = abs(half_turn) < 1e-3 ? 1.0 : sin(half_turn) / half_turn;
-    world.yz = up * (488.92398 + high * cos(turn) - along * half_turn * b * b) + on * (along * a + high * sin(turn));
+    world.yz = up * (town + high * cos(turn) - along * half_turn * b * b) + on * (along * a + high * sin(turn));
     return vec4(dot(uintBitsToFloat(attributes[3]), world), dot(uintBitsToFloat(attributes[4]), world), dot(uintBitsToFloat(attributes[5]), world), dot(uintBitsToFloat(attributes[6]), world));
 }
 
@@ -501,18 +517,28 @@ struct Flat {
     /// how flat, 0 is the title's own, and how far away the camera is from what it looks at
     much: f32,
     away: f32,
-    /// pictures the town is still taken to be there for
+    /// pictures the town is still taken to be there for, and how round another place is: the street and the campsite, 0 for none
     town: u32,
+    round: f32,
+    /// the town's squares drawn in this picture and in the one b4, a bit each, eight to a row
+    squares: [u64; 2],
     camera: Vec<[f32; 4]>,
     words: Option<[u32; 32]>,
+    /// cameras the port knows better than the title tells, the last few frames': see exact
+    looks: std::collections::VecDeque<[f32; 5]>,
 }
 
 impl Flat {
     fn of(&mut self, floats: &[[f32; 4]]) -> Option<&[u32; 32]> {
         let (camera, own) = (&floats[86..93], &floats[25..28]);
-        // only the town has squares of ground turned by sixths about its axis
+        // only the town has squares of ground turned by sixths about its axis. On the ones right across from the first nothing
+        // else may be in sight, and those are upside down: nothing is in a room
         let sixth = |v: f32, to: f32| (v.abs() - to).abs() < 1e-3;
-        if own[1][3] == 0.0 && own[2][3] == 0.0 && own[0][0] == 1.0 && own[0][3] % 256.0 == 0.0 && sixth(own[1][1], 0.5) && sixth(own[1][2], 0.866_025_4) {
+        if own[1][3] == 0.0 && own[2][3] == 0.0 && own[0][0] == 1.0 && own[0][3] % 256.0 == 0.0 && (sixth(own[1][1], 0.5) && sixth(own[1][2], 0.866_025_4) || (own[1][1] + 1.0).abs() < 1e-3 && own[1][2].abs() < 1e-3) {
+            self.town = 20;
+        }
+        // the street and the campsite are as round, w/ their ground in one piece: what's told is that it's one of those
+        if self.round > 0.0 {
             self.town = 20;
         }
         if self.much == 0.0 || self.town == 0 {
@@ -525,6 +551,7 @@ impl Flat {
         }
         // the sky goes along w/ the camera, 1250 and 1700 ahead of it; what's placed by its corners sits at the axis
         let eye = |j: usize| -(4..7).map(|k| camera[k][j] * camera[k][3]).sum::<f32>();
+        // it stays as the title has it: it's what wipes the last picture away, and turned it wouldn't cover all of the screen
         if (own[1][3], own[2][3]) != (0.0, 0.0) && (0..3).map(|k| (own[k][3] - eye(k)).powi(2)).sum::<f32>() > 1150.0 * 1150.0 {
             return None;
         }
@@ -535,34 +562,168 @@ impl Flat {
         self.words.as_ref()
     }
 
+    /// what the shader is told of a square of the town: 1, then a bit for each side w/o a next one, west, east and
+    /// south, and which it is, its column and its row. Only where there's nothing but the sea that way: the last row's are all
+    /// sea, what's beside the others may be a beach, and its foam isn't to go on out there
+    fn open(&mut self, floats: &[[f32; 4]]) -> u32 {
+        let own = &floats[25..28];
+        if self.round > 0.0 || own[0][..3] != [1.0, 0.0, 0.0] || (own[1][3], own[2][3]) != (0.0, 0.0) || own[0][3] % 512.0 != 0.0 || !(0.0..3584.0).contains(&own[0][3]) {
+            return 1;
+        }
+        let row = (-own[1][2]).atan2(own[1][1]) / std::f32::consts::FRAC_PI_3;
+        if (row - row.round()).abs() > 1e-2 {
+            return 1;
+        }
+        let (column, row) = ((own[0][3] / 512.0) as u32, (row.round() as i32).rem_euclid(6) as u32);
+        self.squares[0] |= 1 << (row * 8 + column);
+        let there = |column: Option<u32>, row: Option<u32>| column.zip(row).is_some_and(|(column, row)| (self.squares[0] | self.squares[1]) >> (row * 8 + column) & 1 != 0);
+        let sea = [row == 5 || column == 0, row == 5 || column == 6, row == 5];
+        let next = [there(column.checked_sub(1), Some(row)), there(Some(column + 1), Some(row)), there(Some(column), Some(row + 1))];
+        let sides = (0..3).fold(0, |sides, n| sides | u32::from(sea[n] && !next[n]) << n);
+        if sides == 0 { 1 } else { 1 | (sides | column << 3 | row << 6) << 1 }
+    }
+
+    /// the pictures of the sky, 1250 and 1700 ahead of the camera, are as large as the title's lens needs, and it's them that
+    /// wipe the last picture away. Thru a wider one, the port's for seeing thru one's eyes, they're made to cover it all
+    ///
+    /// Looking down they go only some of the way along, and what they leave at the bottom keeps the last picture's depth too, so
+    /// nothing's drawn there: once there's no sky to be seen (18 degrees down at the top) they're put right across the view
+    fn sky(&self, floats: &[[f32; 4]]) -> Option<[[f32; 4]; 3]> {
+        const DOWN: f32 = 0.314;
+        const NARROWEST: f32 = 3.5;
+        const COVERS: f32 = 6.8;
+        const TALLER: f32 = 1.8;
+        let (camera, own) = (&floats[86..93], &floats[25..28]);
+        let lens = camera[0][1].abs();
+        if camera[3] != [0.0, 0.0, -1.0, 0.0] || lens < 0.5 || (own[1][3], own[2][3]) == (0.0, 0.0) {
+            return None;
+        }
+        let eye: [f32; 3] = std::array::from_fn(|j| -(4..7).map(|k| camera[k][j] * camera[k][3]).sum::<f32>());
+        let away: [f32; 3] = std::array::from_fn(|k| own[k][3] - eye[k]);
+        // (the camera looks down its own third row, the other way)
+        let ahead = -(0..3).map(|k| away[k] * camera[6][k]).sum::<f32>();
+        let far = away.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if far < 1150.0 {
+            return None;
+        }
+        let down = ((camera[6][1] * eye[1] + camera[6][2] * eye[2]) / eye[1].hypot(eye[2]).max(1.0)).clamp(-1.0, 1.0).asin();
+        if (self.round > 0.0 || self.much > 0.0) && down - (1.0 / lens).atan() > DOWN {
+            let size = |j: usize| (0..3).map(|k| own[k][j] * own[k][j]).sum::<f32>().sqrt() * (COVERS / lens).max(1.0) * 3.0;
+            let (x, y, z, far) = (size(0), size(1), size(2), far.min(1700.0));
+            return Some(std::array::from_fn(|k| [camera[4][k] * x, camera[5][k] * y, camera[6][k] * z, eye[k] - camera[6][k] * far]));
+        }
+        if lens >= NARROWEST || ahead < 1000.0 {
+            return None;
+        }
+        // it turns w/ the title's camera, and is as far up as it is: seen from the exact one it's a bit up or down
+        let lean = self.exact(camera).map_or(0.0, |look| down - look[4] as f32);
+        let times = COVERS / lens;
+        Some(std::array::from_fn(|k| {
+            let middle = eye[k] - camera[6][k] * ahead;
+            // (a bit up is a bit along what's up for the camera)
+            [own[k][0] * times, own[k][1] * times * TALLER, own[k][2] * times, middle + (own[k][3] - middle) * times + camera[5][k] * ahead * lean]
+        }))
+    }
+
+    /// the camera of that picture as it was asked for. The title has where things are around the cylinder in 65536 steps, so when
+    /// what's looked at is 1 away the way there is off by up to three degrees, another time each picture. Each frame's lens
+    /// begins a little further away than the last one's, that's what tells them apart: that, then left to right, along the
+    /// ground, about and down
+    fn exact(&self, camera: &[[f32; 4]]) -> Option<[f64; 5]> {
+        let near = camera[2][3] / camera[2][2];
+        self.looks.iter().find(|look| self.much == 1.0 && (look[0] - near).abs() < 0.004).map(|look| look.map(f64::from))
+    }
+
     fn work(&self, camera: &[[f32; 4]]) -> Option<[u32; 32]> {
         // something seen from a point, not a flat picture
         if camera[3] != [0.0, 0.0, -1.0, 0.0] {
             return None;
         }
+        let town = if self.round > 0.0 { f64::from(self.round) } else { TOWN };
         let row = |n: usize| camera[n].map(f64::from);
         let view = [row(4), row(5), row(6), [0.0, 0.0, 0.0, 1.0]];
-        let whole: [[f64; 4]; 4] = std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| row(i)[k] * view[k][j]).sum()));
-        let back = inverse(whole)?;
+        let seen = |view: [[f64; 4]; 4]| -> [[f64; 4]; 4] { std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| row(i)[k] * view[k][j]).sum())) };
+        let back = inverse(seen(view))?;
         // the eye, where it looks, and the spot of ground there
         let eye: [f64; 3] = std::array::from_fn(|j| -(0..3).map(|k| view[k][j] * view[k][3]).sum::<f64>());
         let ahead = [-view[2][0], -view[2][1], -view[2][2]];
         let at = |far: f64| (eye[1] + ahead[1] * far, eye[2] + ahead[2] * far);
-        let spot = |far: f64| Some(at(far)).filter(|(y, z)| (-8.0..70.0).contains(&(y.hypot(*z) - TOWN)));
-        let (y, z) = spot(f64::from(self.away)).or_else(|| {
+        // how far that is along the ground: the title counts there, and what it looks at is as far as it has told
+        let along = |far: f64| {
+            let (y, z) = at(far);
+            let (rises, turned) = (y.hypot(z) - eye[1].hypot(eye[2]), (y * eye[2] - z * eye[1]).atan2(y * eye[1] + z * eye[2]) * town);
+            ((ahead[0] * far).powi(2) + rises * rises + turned * turned).sqrt()
+        };
+        let away = f64::from(self.away);
+        let (mut near, mut far) = (away * 0.5, away * 2.0);
+        for _ in 0..40 {
+            let middle = (near + far) / 2.0;
+            if along(middle) < away { near = middle } else { far = middle }
+        }
+        // (the beach is 80 further down than the town)
+        let good = |far: &f64| { let (y, z) = at(*far); (-56.0..90.0).contains(&(y.hypot(z) - town)) };
+        let target = Some(near).filter(good).or_else(|| {
             let (a, b) = (ahead[1] * ahead[1] + ahead[2] * ahead[2], eye[1] * ahead[1] + eye[2] * ahead[2]);
-            let c = eye[1] * eye[1] + eye[2] * eye[2] - (TOWN + 14.0) * (TOWN + 14.0);
+            let c = eye[1] * eye[1] + eye[2] * eye[2] - (town + 14.0) * (town + 14.0);
             let under = b * b - a * c;
-            (a > 1e-9 && under >= 0.0).then(|| (-b - under.sqrt()) / a).filter(|far| (0.0..900.0).contains(far)).map(at)
+            (a > 1e-9 && under >= 0.0).then(|| (-b - under.sqrt()) / a).filter(|far| (0.0..900.0).contains(far))
         })?;
+        let (y, z) = at(target);
         let long = y.hypot(z);
+        let (up, less) = ([y / long, z / long], (1.0 - f64::from(self.much)) / town);
+        // the title has put its camera on the round town too, so that comes along: the eye is laid out like all the rest, looks
+        // at the same spot, and what's up is up from the ground there. Left where it was it leans, the most on a diagonal
+        let eye_flat = unrolled([eye[1], eye[2]], up, less, town);
+        let much = f64::from(self.much);
+        let eyes = [eye[0], eye_flat[0], eye_flat[1]];
+        let to = [eye[0] + ahead[0] * target, y, z];
+        let unit = |v: [f64; 3]| { let long = v.iter().map(|c| c * c).sum::<f64>().sqrt(); v.map(|c| c / long) };
+        let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let behind = unit(std::array::from_fn(|j| eyes[j] - to[j]));
+        let above = [0.0, up[0], up[1]];
+        let above = std::array::from_fn(|j| view[1][j] + (above[j] - view[1][j]) * much);
+        let side = unit(cross(above, behind));
+        let turned = [side, cross(behind, side), behind];
+        let placed = std::array::from_fn(|i| match turned.get(i) {
+            Some(row) => [row[0], row[1], row[2], -(0..3).map(|k| row[k] * eyes[k]).sum::<f64>()],
+            None => [0.0, 0.0, 0.0, 1.0],
+        });
+        let (placed, up) = match self.exact(camera) {
+            Some([_, x, along, about, down]) => {
+                let up = [(along / town).cos(), (along / town).sin()];
+                let on = [-up[1], up[0]];
+                let high = eye[1].hypot(eye[2]);
+                // across, up and along are the axes there
+                let rows = [[about.cos(), 0.0, -about.sin()], [-down.sin() * about.sin(), down.cos(), -down.sin() * about.cos()], [down.cos() * about.sin(), down.sin(), down.cos() * about.cos()]];
+                let placed = std::array::from_fn(|i| match rows.get(i) {
+                    Some([a, b, c]) => [*a, b * up[0] + c * on[0], b * up[1] + c * on[1], -(a * x + b * high)],
+                    None => [0.0, 0.0, 0.0, 1.0],
+                });
+                (placed, up)
+            }
+            None => (placed, up),
+        };
+        let whole = seen(placed);
         let mut words = [0u32; 32];
-        let rest = [y / long, z / long, (1.0 - f64::from(self.much)) / TOWN, 0.0];
+        let rest = [up[0], up[1], less, town];
         for (to, from) in words.iter_mut().zip([back[0], back[1], back[2], whole[0], whole[1], whole[2], whole[3], rest].as_flattened()) {
             *to = (*from as f32).to_bits();
         }
         Some(words)
     }
+}
+
+/// what the shader's does to a point, across the town's axis
+fn unrolled(at: [f64; 2], up: [f64; 2], less: f64, town: f64) -> [f64; 2] {
+    let on = [-up[1], up[0]];
+    let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+    let along = dot(at, on).atan2(dot(at, up)) * town;
+    let high = at[0].hypot(at[1]) - town;
+    let turn = along * less;
+    let part = |v: f64| if v.abs() < 1e-6 { 1.0 } else { v.sin() / v };
+    let (a, b) = (part(turn), part(turn / 2.0));
+    let (rises, goes) = (town + high * turn.cos() - along * turn / 2.0 * b * b, along * a + high * turn.sin());
+    [up[0] * rises + on[0] * goes, up[1] * rises + on[1] * goes]
 }
 
 fn inverse(from: [[f64; 4]; 4]) -> Option<[[f64; 4]; 4]> {
@@ -992,6 +1153,8 @@ struct Clocks {
     waiting: [[bool; TURNS]; 2],
     /// ns, how many, the longest
     sum: [(u64, u32, u32); 2],
+    /// the scene's longest since it was last asked
+    lately: u32,
     skipped: u32,
 }
 
@@ -999,7 +1162,7 @@ impl Clocks {
     fn new(gl: &glow::Context) -> Clocks {
         // SAFETY: plain object creation
         let queries = std::array::from_fn(|_| std::array::from_fn(|_| unsafe { gl.create_query() }.ok()));
-        Clocks { queries, turn: [0; 2], running: None, waiting: [[false; TURNS]; 2], sum: [(0, 0, 0); 2], skipped: 0 }
+        Clocks { queries, turn: [0; 2], running: None, waiting: [[false; TURNS]; 2], sum: [(0, 0, 0); 2], lately: 0, skipped: 0 }
     }
 
     /// true when it began: one is enough at a time, and one whose answer isn't in yet is left alone
@@ -1071,6 +1234,9 @@ impl Clocks {
         // over a second is no picture's, a query that was cut in two
         if ns > 1_000_000_000 {
             return;
+        }
+        if what == SCENE {
+            self.lately = self.lately.max(ns);
         }
         let (sum, count, most) = &mut self.sum[what];
         (*sum, *count, *most) = (*sum + u64::from(ns), *count + 1, (*most).max(ns));
@@ -2327,8 +2493,32 @@ impl Gl {
     /// puts the screen a buffer holds upright into a rectangle (x, y, width, height, from the bottom left) of a
     /// framebuffer, the window's when none, false when the GPU doesn't have that buffer newest
     /// stride is the buffer's width in pixels, columns how many the screen has
+    /// ms the GPU took for the longest picture since this was last asked, 0 when none was measured
+    pub(crate) fn lately(&mut self) -> f64 {
+        f64::from(std::mem::take(&mut self.clocks.lately)) / 1e6
+    }
+
+    /// this frame's camera, when it's known better than the title tells. See Flat::exact
+    pub(crate) fn look(&mut self, look: Option<[f32; 5]>) {
+        let looks = &mut self.flat.looks;
+        match look {
+            Some(look) => {
+                looks.retain(|old| (old[0] - look[0]).abs() > 0.004);
+                looks.push_back(look);
+                if looks.len() > 12 { looks.pop_front(); }
+            }
+            None if !looks.is_empty() => { looks.pop_front(); }
+            None => {}
+        }
+    }
+
     /// the town laid out flat, from 0 for as the title has it to 1; `away`: how far its camera is from what it looks at
-    pub(crate) fn flatten(&mut self, much: f32, away: f32) {
+    pub(crate) fn flatten(&mut self, much: f32, away: f32, round: f32) {
+        self.flat.squares = [0, self.flat.squares[0]];
+        if self.flat.round != round {
+            self.flat.round = round;
+            self.flat.camera.clear();
+        }
         self.flat.town = self.flat.town.saturating_sub(1);
         if (self.flat.much, self.flat.away) != (much, away) {
             (self.flat.much, self.flat.away) = (much, away);
@@ -3263,9 +3453,14 @@ impl Gl {
             Geometry::Placed { .. } => self.vertex_array,
             Geometry::Shaded(shading) => {
                 shading_words(&mut shading_data, shading, depth_map);
+                if let Some(own) = self.flat.sky(&shading.unit.float_uniforms[..]) {
+                    for (word, value) in shading_data[25 * 4..28 * 4].iter_mut().zip(own.as_flattened()) {
+                        *word = value.to_bits();
+                    }
+                }
                 if let Some(words) = self.flat.of(&shading.unit.float_uniforms[..]) {
-                    shading_data[FLAT_SWITCH] = 1;
                     shading_data[ATTRIBUTES_AT..ATTRIBUTES_AT + 32].copy_from_slice(words);
+                    shading_data[FLAT_SWITCH] = self.flat.open(&shading.unit.float_uniforms[..]);
                 }
                 let format = match shading.inputs {
                     Inputs::Raw(raw) => raw_format(shading.unit, raw),

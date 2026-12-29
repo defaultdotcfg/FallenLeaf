@@ -1,6 +1,6 @@
 //! saves side by side: the first profile is the `user` folder as it always was, others have a folder each. Nothing here
 //! is ever thrown away, what makes room goes to the backups
-use crate::save::{Clothes, Looks, Resident, Save, FILE};
+use crate::save::{Bag, Clothes, Looks, Resident, Save, FILE};
 use std::path::{Path, PathBuf};
 
 const TITLE: &str = "0004000000086300";
@@ -268,10 +268,35 @@ impl Shelf {
 
     /// a resident's new look into the save, backed up b4
     pub fn dress(&self, profile: &Profile, resident: usize, looks: Looks, woman: bool, clothes: Clothes, stamp: &str) -> Done<()> {
+        self.rewrite(profile, stamp, "antes-do-visual", |save| save.dress(resident, looks, woman, clothes))
+    }
+
+    /// and what they have on them
+    pub fn pack(&self, profile: &Profile, resident: usize, bag: &Bag, stamp: &str) -> Done<()> {
+        self.rewrite(profile, stamp, "antes-dos-itens", |save| save.pack(resident, bag))
+    }
+
+    fn save(profile: &Profile) -> (PathBuf, Done<Save>) {
         let file = profile.user().join("savedata").join(TITLE).join(FILE);
-        let mut save = Save::read(std::fs::read(&file).map_err(said("ler", &file))?)?;
-        save.dress(resident, looks, woman, clothes)?;
-        self.back_up(profile, stamp, "antes-do-visual")?;
+        let save = std::fs::read(&file).map_err(said("ler", &file)).and_then(Save::read);
+        (file, save)
+    }
+
+    /// what a resident has on them now
+    pub fn bag(&self, profile: &Profile, resident: usize) -> Done<Bag> {
+        Self::save(profile).1?.bag(resident).ok_or_else(|| "os Bells deste save não conferem".into())
+    }
+
+    /// the port's own folder, the title is there too
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn rewrite(&self, profile: &Profile, stamp: &str, why: &str, change: impl FnOnce(&mut Save) -> Done<()>) -> Done<()> {
+        let (file, save) = Self::save(profile);
+        let mut save = save?;
+        change(&mut save)?;
+        self.back_up(profile, stamp, why)?;
         let new = file.with_extension("novo");
         std::fs::write(&new, save.bytes()).map_err(said("gravar", &new))?;
         if std::fs::read(&new).map_err(said("reler", &new))? != save.bytes() {

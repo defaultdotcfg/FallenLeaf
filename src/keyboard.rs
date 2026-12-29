@@ -64,7 +64,7 @@ fn first_page(pixels: &[u8]) -> bool {
 /// where the title keeps what its keyboard's field holds, after a word of its class', its own address and its size
 /// (the class, where the text goes, room for how many)
 const FIELD: [u32; 3] = [0x0090_5F58, 0x0099_4070, 0x21];
-/// the chat's is another, which only takes what goes in its line
+/// the chat's is another, which only takes what goes in its line. It lies as far from the save as here, wherever that is
 const CHAT: [u32; 3] = [0x0090_5FE4, 0x32CB_D310, 0x41];
 /// how wide that line is, and a letter at most: a small one, any other
 const LINE: usize = 250;
@@ -72,9 +72,15 @@ const WIDE: [usize; 2] = [10, 16];
 
 /// what `step` needs of the title's memory
 pub fn read(mut bytes: impl FnMut(u32, &mut [u8])) -> [Vec<u8>; 2] {
-    [FIELD, CHAT].map(|[_, at, room]| {
+    let further = crate::pockets::save(&mut bytes).map_or(0, |save| save.wrapping_sub(crate::pockets::PLAIN));
+    [(FIELD, 0), (CHAT, further)].map(|([_, at, room], further)| {
+        let at = at.wrapping_add(further);
         let mut out = vec![0u8; 12 + room as usize * 2];
         bytes(at - 12, &mut out);
+        // its own address is in there too
+        if out[4..8] != at.to_le_bytes() {
+            out.fill(0);
+        }
         out
     })
 }
@@ -90,7 +96,7 @@ const SURE: usize = 8;
 fn field(memory: &[Vec<u8>; 2], chat: bool) -> Option<String> {
     let (memory, head) = (&memory[chat as usize], if chat { CHAT } else { FIELD });
     let word = |n: usize| memory.get(n * 4..n * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    if (0..3).any(|n| word(n) != Some(head[n])) {
+    if [0, 2].iter().any(|&n| word(n) != Some(head[n])) {
         return None;
     }
     let text: Vec<u16> = memory[12..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
@@ -310,7 +316,7 @@ impl Keyboard {
                 Step::Write => {
                     // one character in the field, the key just tapped, or this isn't where the title keeps it
                     if field(memory, self.chat).is_some_and(|now| now.chars().count() == 1) {
-                        let at = if self.chat { CHAT[1] } else { FIELD[1] };
+                        let at = u32::from_le_bytes(memory[self.chat as usize][4..8].try_into().unwrap());
                         self.write = Some((at, self.text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()));
                         self.wait = 2;
                     } else {

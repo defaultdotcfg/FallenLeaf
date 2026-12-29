@@ -16,7 +16,7 @@ impl Hold {
     pub fn step(&mut self, tap: Option<(u16, u16)>, board: bool, map: bool, leaves: bool) {
         self.left = self.left.saturating_sub(1);
         match tap {
-            Some((x, y)) if board && y < 24 && x < 170 => self.left = PAGE,
+            Some((x, y)) if board && y < 24 && x < 205 => self.left = PAGE,
             Some((x, y)) if map && x > 260 && (100..145).contains(&y) => self.left = LEGEND,
             _ => {}
         }

@@ -38,8 +38,11 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
   - [Instalando no Switch](#instalando-no-switch)
 - [Desempenho](#desempenho)
 - [Controles](#controles)
+- [Mods](#mods)
+- [Status da tradução](#status-da-tradução)
 - [O que ainda falta](#o-que-ainda-falta)
 - [Problemas comuns](#problemas-comuns)
+- [Apoie o projeto](#apoie-o-projeto)
 - [Agradecimentos](#agradecimentos)
 - [Licença](#licença)
 
@@ -49,7 +52,8 @@ O **FallenLeaf** é um port não oficial do Animal Crossing: New Leaf (Welcome a
 
 - **Imagem em 1080p na base**, com a cena desenhada em 4x a resolução original, e em 720p no portátil.
 - **Três perfis para o portátil**, do mais econômico ao mais bonito.
-- **Três câmeras na vila:** a original, a clássica do GameCube e a livre, em 360°.
+- **Quatro câmeras na vila:** a original, a clássica do GameCube, a livre, em 360°, e a primeira pessoa, que também funciona em casas, lojas, no acampamento e na rua das lojas.
+- **Cinto de ferramentas**, fora dos bolsos, e itens iguais juntos no mesmo espaço.
 - **Segunda tela integrada:** minimapa, mapa em tela cheia, inventário e respostas, tudo por botão ou toque.
 - **Teclado do Switch** para nomes e chat.
 - **Perfis e backups:** várias cidades no mesmo cartão, com cópia do save antes de cada mudança.
@@ -215,15 +219,13 @@ O jogo roda na velocidade original, sem aumentar o clock do processador.
 |---|---|---|---|
 | Na base | 4x em 1080p | Velocidade padrão do sistema (768 MHz) | **59,7** |
 | Na base | 3x | Velocidade padrão do sistema (768 MHz) | **60** |
-| Portátil: Econômico | 2x | 307 MHz | **57,8**¹ |
+| Portátil: Econômico | 2x | 307 MHz | **59,8** (pior trecho: 51,8) |
 | Portátil: Equilibrado | 3x | 384 MHz | **57,4** |
-| Portátil: Máximo | 3x | 460 MHz | **59,8** (pior trecho: 51,6) |
+| Portátil: Máximo | 3x | 460 MHz | **59,6** (pior trecho: 52,0) |
 
 Os testes foram realizados no modelo **Nintendo Switch V2 (HAC-001(-01))**. Não sei dizer como será a performance no modelo V1.
 
-¹ Medido só na abertura do jogo, por cerca de 25 segundos. Os outros perfis têm medições mais longas.
-
-O limite do jogo é de 60 fps. O Econômico e o Equilibrado foram medidos na v0.1; os demais, em versões de teste anteriores.
+O limite do jogo é de 60 fps. O Econômico foi medido em 20 minutos de jogo na v0.3.10, e o Máximo em quatro sessões de 8 a 13 minutos na v0.3.7, sem contar o primeiro minuto. O Equilibrado vem da v0.1, e os modos na base, de versões de teste anteriores.
 
 Para trocar o perfil, use L/R no launcher. Durante o jogo, segure o analógico esquerdo e aperte o direcional.
 
@@ -240,8 +242,14 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 | − | Chat, com o teclado do Switch |
 | Clique no analógico direito | Liga e desliga o minimapa |
 | Analógico direito apertado por 1 segundo | Mapa em tela cheia |
+| Direcional ← / → | Troca a ferramenta do cinto |
 | Direcional ↑ (segurar, na vila) | Troca a câmera |
-| Analógico direito, na câmera livre | Gira a câmera |
+| Direcional ↑ (no acampamento e na rua das lojas) | Alterna entre original, livre e primeira pessoa |
+| Direcional ↑ (em casas e lojas) | Liga e desliga a primeira pessoa |
+| Analógico direito, dentro das casas ou fora da câmera original | Gira ou inclina a câmera |
+| Y, no inventário | Pega e solta um item |
+| ZL, com o mapa na tela | Abre a legenda, passa a página e fecha |
+| X, na van do acampamento | Abre a lista de móveis para pedir |
 | L + R | Tira uma foto |
 | Analógico esquerdo apertado + direcional | Troca o perfil no portátil, ou 3x/4x na base |
 | Analógico esquerdo apertado + L / R | Guarda o estado / volta a ele |
@@ -249,6 +257,65 @@ Os botões principais funcionam como no 3DS. Os atalhos do port são:
 
 > [!CAUTION]
 > Voltar ao launcher descarta o que não foi salvo **no jogo**. Salve antes.
+
+---
+
+## Mods
+
+O FallenLeaf aceita mods que trocam arquivos do jogo, nas mesmas pastas `romfs` e `romfs_ext` usadas pelo Luma3DS e pelo Citra. Ele não vem com nenhum mod.
+
+### Instalando
+
+1. No cartão, abra `switch/acnl/mods`. Se a pasta não existir, crie.
+2. Copie o mod para uma pasta só dele, com qualquer nome:
+
+```
+switch/acnl/mods/
+└── NomeDoMod/
+    ├── mod.txt      (opcional)
+    ├── romfs/       (arquivos que substituem os do jogo)
+    └── romfs_ext/   (patches .ips ou .bps)
+```
+
+3. No launcher, aperte **Y** para abrir a aba **Mods**. Todo mod novo já entra ligado; **A** liga e desliga.
+
+Se o mod foi feito para o Luma3DS, copie a pasta `romfs` de dentro de `luma/titles/<ID do jogo>`.
+
+- **O caminho precisa ser o mesmo do jogo.** Um arquivo que fica em `Layout/Title` no jogo vai em `romfs/Layout/Title`.
+- **Mods que mudam o código do jogo não funcionam** (`code.ips`, `code.bps` ou `code.bin`).
+- **Estados salvos** só voltam com os mesmos mods ligados. O save normal do jogo não tem essa limitação.
+- As pastas com nome `fallenleaf-` são do próprio port. Não apague.
+
+### Criando
+
+Para criar os patches, uma opção é o [Floating IPS (Flips)](https://github.com/Alcaro/Flips), que gera `.ips` e `.bps` só com as diferenças. O patch leva o nome do arquivo original mais a extensão: para `exemplo.arc`, use `exemplo.arc.bps`, no mesmo caminho dentro de `romfs_ext`.
+
+O `mod.txt` dá o nome que aparece no launcher:
+
+```
+nome=Nome do mod
+descricao=O que ele muda
+autor=Quem fez
+```
+
+> [!NOTE]
+> Prefira compartilhar patches. Os arquivos inteiros da pasta `romfs` podem conter conteúdo do jogo.
+
+---
+
+## Status da tradução
+
+A tradução do jogo para o **português brasileiro** é um mod opcional, à parte. Ela **não vem no FallenLeaf**.
+
+| Parte | Situação |
+|---|---|
+| Menus, itens e mensagens do sistema | Traduzidos |
+| Personagens especiais (Isabelle, Tom Nook e outros) | Traduzidos |
+| Moradores | Ainda em inglês |
+| Cartas | Ainda em inglês |
+| Mural, Puzzle League e parte da ilha | Ainda em inglês |
+
+O FallenLeaf não oferece o download dela. Quem fizer uma tradução pode instalá-la como qualquer [mod](#mods).
 
 ---
 
@@ -284,6 +351,14 @@ O perfil 1 fica em `/switch/acnl/user/`, os outros em `/switch/acnl/perfis/` e a
 
 **Quero relatar um erro.**
 Abra uma *issue* contando o que você fazia e anexe o `/switch/acnl/log.txt`. Se já tiver aberto o FallenLeaf de novo depois do erro, anexe o `log_anterior.txt`.
+
+---
+
+## Apoie o projeto
+
+O FallenLeaf é gratuito e vai continuar sendo. Se quiser ajudar no desenvolvimento:
+
+<a href="https://ko-fi.com/F5F12BF674"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Apoiar no Ko-fi"></a>
 
 ---
 

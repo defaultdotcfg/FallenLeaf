@@ -24,10 +24,10 @@ index e4aba14..212a9e5 100644
  
  log = "0.4"
 diff --git a/crates/zakuro-core/src/lib.rs b/crates/zakuro-core/src/lib.rs
-index 5f4504b..b1fa910 100644
+index 5f4504b..13bcd5d 100644
 --- a/crates/zakuro-core/src/lib.rs
 +++ b/crates/zakuro-core/src/lib.rs
-@@ -1344,6 +1344,23 @@ impl System {
+@@ -1344,6 +1344,33 @@ impl System {
          out
      }
  
@@ -48,9 +48,59 @@ index 5f4504b..b1fa910 100644
 +        services::dsp_voices::HUSH.store(on, std::sync::atomic::Ordering::Relaxed);
 +    }
 +
++    /// the title's local time, millis since 1900
++    pub fn clock(&self) -> u64 {
++        self.boot_clock + crate::kernel::thread::ticks_to_nanos(self.cpu.cycles) / 1_000_000
++    }
++
++    /// another time from the next frame on, the ticks go on as they are
++    pub fn set_clock(&mut self, millis: u64) {
++        self.boot_clock = millis.saturating_sub(crate::kernel::thread::ticks_to_nanos(self.cpu.cycles) / 1_000_000);
++    }
++
      /// a one line summary for the window title and the log
      pub fn status_line(&self) -> String {
          let mut line = format!(
+diff --git a/crates/zakuro-core/src/mods.rs b/crates/zakuro-core/src/mods.rs
+index a5c9eaf..381ce10 100644
+--- a/crates/zakuro-core/src/mods.rs
++++ b/crates/zakuro-core/src/mods.rs
+@@ -109,20 +109,24 @@ fn decompressed(bytes: Vec<u8>, title: &Title) -> Vec<u8> {
+     lz77::decompress(&bytes).unwrap_or(bytes)
+ }
+ 
++/// the folders to lay, each over the ones before, instead of the one named after the title
++pub static FOLDERS: std::sync::Mutex<Option<Vec<PathBuf>>> = std::sync::Mutex::new(None);
++
+ /// lays the title's mods over it, logging what they changed
+ pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
+     let Some(data_dir) = data_dir else {
+         return;
+     };
+     let dir = dir(data_dir, title.program_id());
+-    if !dir.is_dir() {
++    let dirs: Vec<PathBuf> = FOLDERS.lock().unwrap().clone().unwrap_or_else(|| vec![dir.clone()]).into_iter().filter(|dir| dir.is_dir()).collect();
++    if dirs.is_empty() {
+         return;
+     }
+     if let Some((_, exheader)) = exheader(title, data_dir) {
+         log::info!("mods: the game's exheader is {}", dir.join(EXHEADER).display());
+         title.exheader = exheader;
+     }
+-    match title.lay_mods(&dir) {
++    match title.lay_mods(&dirs) {
+         Ok(Some(changes)) => log::info!(
+             "mods from {}: {} files replaced, {} added, {} patched, {} removed",
+             dir.display(),
+@@ -136,7 +140,7 @@ pub fn lay(title: &mut Title, data_dir: Option<&Path>) {
+     }
+     // and over the update's files, a game reads those besides its own
+     if let Some(update) = title.update_mut() {
+-        match update.title.lay_mods(&dir) {
++        match update.title.lay_mods(&dirs) {
+             Ok(Some(changes)) => log::info!(
+                 "mods over the update's files: {} replaced, {} added, {} patched, {} removed",
+                 changes.replaced,
 diff --git a/crates/zakuro-core/src/room.rs b/crates/zakuro-core/src/room.rs
 index 9dd636a..f3846dc 100644
 --- a/crates/zakuro-core/src/room.rs
@@ -559,10 +609,38 @@ index 81e2ee9..ef2e946 100644
 -memmap2.workspace = true
  crc32fast = "1"
 diff --git a/crates/zakuro-fs/src/layered.rs b/crates/zakuro-fs/src/layered.rs
-index 67b4eb1..ff5b801 100644
+index 67b4eb1..d548252 100644
 --- a/crates/zakuro-fs/src/layered.rs
 +++ b/crates/zakuro-fs/src/layered.rs
-@@ -87,6 +87,23 @@ impl Layered {
+@@ -60,17 +60,19 @@ impl std::fmt::Debug for Layered {
+ 
+ impl Layered {
+     /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
+-    pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
++    pub fn new(romfs: &RomFs, image: &[u8], dirs: &[PathBuf]) -> Result<Option<Layered>, FsError> {
+         let mut tree = Tree::read(romfs)?;
+         let content = tree.content();
+         let mut changes = Changes::default();
+-        let files = dir.join("romfs");
+-        if files.is_dir() {
+-            tree.lay(&files, content, &mut changes)?;
+-        }
+-        let patches = dir.join("romfs_ext");
+-        if patches.is_dir() {
+-            tree.patch(&patches, content, (romfs, image), &mut changes)?;
++        for dir in dirs {
++            let files = dir.join("romfs");
++            if files.is_dir() {
++                tree.lay(&files, content, &mut changes)?;
++            }
++            let patches = dir.join("romfs_ext");
++            if patches.is_dir() {
++                tree.patch(&patches, content, (romfs, image), &mut changes)?;
++            }
+         }
+         if !changes.any() {
+             return Ok(None);
+@@ -87,6 +89,23 @@ impl Layered {
          self.size == 0
      }
  
@@ -586,8 +664,62 @@ index 67b4eb1..ff5b801 100644
      /// reads the layered image from offset into out (image is the ROM's bytes), returns how many bytes there were to read
      pub fn read(&self, image: &[u8], offset: u64, out: &mut [u8]) -> usize {
          if offset >= self.size {
+@@ -454,7 +473,7 @@ mod tests {
+         put(&mods, "romfs_ext/Data/text.bin.ips", &ips);
+         put(&mods, "romfs_ext/Data/unused.bin.stub", b"");
+ 
+-        let layered = Layered::new(&romfs, &image, &mods).unwrap().expect("the mod changes the RomFS");
++        let layered = Layered::new(&romfs, &image, &[mods.clone()]).unwrap().expect("the mod changes the RomFS");
+         assert_eq!(layered.changes, Changes { replaced: 1, added: 2, patched: 1, removed: 1 });
+         let layered_image = whole(&layered, &image);
+         assert_eq!(file(&layered_image, "Data/model.bin").unwrap(), b"a new, bigger model");
+@@ -475,7 +494,7 @@ mod tests {
+         let mods = folder("pieces");
+         put(&mods, "romfs/b.bin", &[3; 50]);
+         put(&mods, "romfs/c.bin", &[4; 20]);
+-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
++        let layered = Layered::new(&romfs, &image, &[mods.clone()]).unwrap().unwrap();
+         let all = whole(&layered, &image);
+         for start in 0..all.len() {
+             for len in [1, 7, 16, 64] {
+@@ -493,7 +512,7 @@ mod tests {
+         let romfs = RomFs::parse_level3(&image, 0).unwrap();
+         let mods = folder("case");
+         put(&mods, "romfs/data/model.bin", b"new");
+-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
++        let layered = Layered::new(&romfs, &image, &[mods.clone()]).unwrap().unwrap();
+         assert_eq!(layered.changes, Changes { replaced: 1, ..Changes::default() });
+         let layered_image = whole(&layered, &image);
+         let romfs = RomFs::parse_level3(&layered_image, 0).unwrap();
+@@ -510,7 +529,7 @@ mod tests {
+         let romfs = RomFs::parse_level3(&image, 0).unwrap();
+         let mods = folder("nameless");
+         put(&mods, "romfs/US/country.bin", &[2, 2]);
+-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
++        let layered = Layered::new(&romfs, &image, &[mods.clone()]).unwrap().unwrap();
+         assert_eq!(layered.changes, Changes { replaced: 1, ..Changes::default() });
+         assert_eq!(file(&whole(&layered, &image), "US/country.bin").unwrap(), [2, 2]);
+         assert_eq!(layered.modded_files(|_| true), [("US/country.bin".to_owned(), vec![2, 2])]);
+@@ -539,7 +558,7 @@ mod tests {
+         put(&mods, "romfs_ext/static.crs.ips", &ips);
+         put(&mods, "romfs_ext/cro/Gone.cro.stub", b"");
+ 
+-        let layered = Layered::new(&romfs, &image, &mods).unwrap().unwrap();
++        let layered = Layered::new(&romfs, &image, &[mods.clone()]).unwrap().unwrap();
+         let mut modules = layered.modded_files(|path| path.ends_with(".cro") || path == "static.crs");
+         modules.sort();
+         let expected = [("cro/Battle.cro", &b"new battle"[..]), ("cro/Extra.cro", b"extra"), ("static.crs", b"Crs")];
+@@ -554,7 +573,7 @@ mod tests {
+         let romfs = RomFs::parse_level3(&image, 0).unwrap();
+         let mods = folder("empty");
+         std::fs::create_dir_all(mods.join("romfs")).unwrap();
+-        assert!(Layered::new(&romfs, &image, &mods).unwrap().is_none());
++        assert!(Layered::new(&romfs, &image, &[mods.clone()]).unwrap().is_none());
+         std::fs::remove_dir_all(mods).unwrap();
+     }
+ }
 diff --git a/crates/zakuro-fs/src/lib.rs b/crates/zakuro-fs/src/lib.rs
-index 673fc6a..47c2df0 100644
+index 673fc6a..fd01342 100644
 --- a/crates/zakuro-fs/src/lib.rs
 +++ b/crates/zakuro-fs/src/lib.rs
 @@ -4,6 +4,7 @@
@@ -722,7 +854,7 @@ index 673fc6a..47c2df0 100644
          Ok(Title {
              image,
              ncch_offset,
-@@ -293,7 +269,7 @@ impl Title {
+@@ -293,15 +269,15 @@ impl Title {
              return update.title.exheader_bytes();
          }
          let start = self.ncch_offset as usize + NcchHeader::SIZE;
@@ -731,12 +863,13 @@ index 673fc6a..47c2df0 100644
      }
  
      /// lays the mod in dir over the RomFS, returns what it changed if it changed anything
-@@ -301,7 +277,7 @@ impl Title {
+-    pub fn lay_mods(&mut self, dir: &Path) -> Result<Option<layered::Changes>, FsError> {
++    pub fn lay_mods(&mut self, dirs: &[std::path::PathBuf]) -> Result<Option<layered::Changes>, FsError> {
          let Some(romfs) = &self.romfs else {
              return Ok(None);
          };
 -        let layered = layered::Layered::new(romfs, self.image.data(), dir)?;
-+        let layered = layered::Layered::new(romfs, if dir.join("romfs_ext").is_dir() { self.image.data() } else { self.image.held() }, dir)?;
++        let layered = layered::Layered::new(romfs, if dirs.iter().any(|dir| dir.join("romfs_ext").is_dir()) { self.image.data() } else { self.image.held() }, dirs)?;
          let changes = layered.as_ref().map(|layered| layered.changes);
          self.layered = layered.map(std::sync::Arc::new);
          Ok(changes)
@@ -759,7 +892,7 @@ index 673fc6a..47c2df0 100644
  
      pub fn program_id(&self) -> u64 {
 diff --git a/crates/zakuro-gpu/src/lib.rs b/crates/zakuro-gpu/src/lib.rs
-index 2b4a1e9..5aca6b6 100644
+index 2b4a1e9..8c6e029 100644
 --- a/crates/zakuro-gpu/src/lib.rs
 +++ b/crates/zakuro-gpu/src/lib.rs
 @@ -329,6 +329,10 @@ impl Gpu {
@@ -802,7 +935,7 @@ index 2b4a1e9..5aca6b6 100644
          // four bytes a pixel covers every format either side uses
          self.sync_memory(memory, input_base, input_width * input_height * 4);
          self.sync_memory(memory, output_base, output_width * output_height * 4);
-@@ -682,6 +701,91 @@ impl Gpu {
+@@ -682,6 +701,106 @@ impl Gpu {
  
      /// draws the texture pack's pictures in place of the textures they replace, or no pack's
      /// only the host's GPU draws them, so a pack waits for enable_hardware_renderer, and says if it's drawn
@@ -854,11 +987,20 @@ index 2b4a1e9..5aca6b6 100644
 +        raster::gl::SCALE.store(scale.clamp(1, raster::gl::MOST_SCALE), std::sync::atomic::Ordering::Relaxed);
 +    }
 +
++    /// this frame's camera, for a town that's laid out flat: what its lens begins at, left to right, along the ground, and the two
++    /// angles in radians. The title's own is too coarse for something close
++    #[cfg(feature = "opengl")]
++    pub fn gl_look(&mut self, look: Option<[f32; 5]>) {
++        if let Some(gl) = self.resources.gl.as_mut() {
++            gl.look(look);
++        }
++    }
++
 +    /// each frame: the town's ground laid out flat, 0 for round as it is to 1, and how far the camera is from what it's on
 +    #[cfg(feature = "opengl")]
-+    pub fn gl_flatten(&mut self, much: f32, away: f32) {
++    pub fn gl_flatten(&mut self, much: f32, away: f32, round: f32) {
 +        if let Some(gl) = self.resources.gl.as_mut() {
-+            gl.flatten(much, away);
++            gl.flatten(much, away, round);
 +        }
 +    }
 +
@@ -880,6 +1022,12 @@ index 2b4a1e9..5aca6b6 100644
 +        self.resources.gl.as_ref().map_or(0, |gl| gl.drawn())
 +    }
 +
++    /// ms the GPU took for the longest picture since this was last asked, 0 when it wasn't measured
++    #[cfg(feature = "opengl")]
++    pub fn gl_lately(&mut self) -> f64 {
++        self.resources.gl.as_mut().map_or(0.0, |gl| gl.lately())
++    }
++
 +    /// how many ms the GPU took for a picture when the last report was made, 0 when it wasn't measured
 +    #[cfg(feature = "opengl")]
 +    pub fn gl_took(&mut self) -> [f64; 3] {
@@ -894,7 +1042,7 @@ index 2b4a1e9..5aca6b6 100644
      pub fn set_texture_pack(&mut self, pack: Option<std::sync::Arc<pack::Pack>>) -> bool {
          #[cfg(feature = "vulkan")]
          let pack = pack.filter(|_| self.resources.hardware.is_some());
-@@ -821,6 +925,10 @@ impl Gpu {
+@@ -821,6 +940,10 @@ impl Gpu {
      /// makes guest memory right over a range something other than a draw is about to read or write,
      /// the host GPU keeps what it draws till then
      pub fn sync_memory<M: GpuMemory>(&mut self, memory: &mut M, addr: u32, len: u32) {
@@ -905,7 +1053,7 @@ index 2b4a1e9..5aca6b6 100644
          #[cfg(feature = "vulkan")]
          if let Some(hardware) = self.resources.hardware.as_mut() {
              if let Err(error) = hardware.sync(memory, addr, len) {
-@@ -834,6 +942,10 @@ impl Gpu {
+@@ -834,6 +957,10 @@ impl Gpu {
      /// makes guest memory hold what the host GPU drew of the depth buffers over a range, for the CPU reading there
      /// the CPU reads color buffers as memory holds them
      pub fn sync_depth<M: GpuMemory>(&mut self, memory: &mut M, addr: u32, len: u32) {
@@ -916,7 +1064,7 @@ index 2b4a1e9..5aca6b6 100644
          #[cfg(feature = "vulkan")]
          if let Some(hardware) = self.resources.hardware.as_mut() {
              if let Err(error) = hardware.sync_depth(memory, addr, len) {
-@@ -2382,3 +2494,4 @@ mod tests {
+@@ -2382,3 +2509,4 @@ mod tests {
          assert_eq!(&memory.0[0x200..start], &[0; 6], "nothing before where it starts");
      }
  }

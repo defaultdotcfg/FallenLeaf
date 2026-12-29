@@ -3,8 +3,11 @@ use crate::canvas::{inside, Canvas, Rect, Side};
 use crate::modes::{Modes, MODES};
 use crate::portrait::{Part, Portraits};
 use crate::profiles::{Backup, Profile, Shelf};
+use crate::extras::{Extra, Extras};
+use crate::items::{Items, ALL, GROUPS, PICTURE};
+use crate::pockets::{belongs, better, pile, piled, tool, EMPTY, KINDS as BELT, SLOTS, WALLET_MOST};
 use crate::making::{Drawn, Making, MAP, NAMES, STEPS};
-use crate::save::{Clothes, Looks, Resident, OWN, STARTERS};
+use crate::save::{Bag, BANK_MOST, Clothes, Looks, Resident, OWN, STARTERS};
 use crate::words::{self, known, t, tf};
 use crate::town::{fit, stir, Draw, Kit, Mark, VILLAGERS};
 
@@ -45,14 +48,20 @@ pub enum Key {
     Plus,
 }
 
+/// what the keys that show what's kept from most come to, how many they are, and not which: this file is there for all to read
+const SECRET: (u64, usize) = (0x3eb540668cab2c82, 8);
+fn sum(keys: &[Key]) -> u64 {
+    keys.iter().fold(0xCBF2_9CE4_8422_2325, |sum, &key| (sum ^ (key as u64 + 1)).wrapping_mul(0x100_0000_01B3))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Play(Profile),
     Leave,
     /// is there a newer one? the answer goes to `say`
     Look,
-    /// the console's keyboard: what it's for and what's written so far, the answer goes to `typed`
-    Type(&'static str, String),
+    /// the console's keyboard: what it's for, what's written so far and how much may be, the answer goes to `typed`
+    Type(&'static str, String, u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +74,9 @@ pub enum Do {
     Restore,
     Remove,
     News,
+    /// what's on top of the title, and one of those
+    Mods,
+    Switch(usize),
     Leave,
     /// how the game is drawn in handheld mode, the next one
     Power,
@@ -101,16 +113,63 @@ pub enum Do {
     Seat(usize),
     /// villagers by chance
     Draw,
+    /// what a resident has on them
+    Bag,
+    /// a place in the pockets, one less or one more there, and nothing at all
+    Slot(usize),
+    Count(usize, bool),
+    Empty,
+    /// the wallet, or the bank
+    Bells(bool),
+    /// the items to choose from: one of them, the group b4 or after, the page b4 or after, by name
+    Thing(usize),
+    Group(bool),
+    Leaf(bool),
+    Find,
+    /// the groups to choose from, and one of them
+    Filter,
+    Kind(usize),
 }
 
 enum Page {
     Home,
     Backups(Vec<Backup>),
+    Mods(Vec<Extra>),
     Looks { resident: usize, looks: Choice, row: usize },
     /// how a new profile is to begin
     Ways,
     Making(Box<Making>),
+    Bag(Box<Packing>),
 }
+
+/// a resident's pockets and bells being changed
+struct Packing {
+    resident: usize,
+    name: String,
+    was: Bag,
+    bag: Bag,
+    choosing: Option<Choosing>,
+}
+
+/// an item being looked for, for that place
+struct Choosing {
+    slot: usize,
+    group: usize,
+    search: String,
+    /// the group what's searched for has to be of
+    within: usize,
+    list: Vec<u16>,
+    /// the groups that place has things of
+    kinds: Vec<usize>,
+    /// they're there to choose from, over what the outline was on
+    filtering: Option<Do>,
+}
+
+/// how the items lie on their page
+const ACROSS: usize = 3;
+const PER_PAGE: usize = ACROSS * 9;
+/// the group w/ the tools
+const TOOLS: usize = 8;
 
 /// something said over a page, what a yes does and where the outline was
 struct Modal {
@@ -179,6 +238,13 @@ pub struct Launcher {
     /// what new towns are made of, and the title's own map maker
     maker: Option<(Kit, Draw)>,
     luck: u64,
+    /// read from the title the first time they're needed
+    items: Option<Items>,
+    /// where in the items' list the last one was picked: the group, what was looked for and the item
+    place: Option<(usize, String, u32)>,
+    /// the last keys on the first page, and whether they brought up the pockets' button. Not kept: the next time it's hidden again
+    lately: Vec<Key>,
+    open: bool,
 }
 
 /// `2026-12-27_12-05-33_perfil2_antes-do-visual` for people
@@ -193,6 +259,7 @@ fn told(name: &str) -> (String, String) {
     }
     let why = match why.split('-').take(3).collect::<Vec<_>>().join("-") {
         why if why.starts_with("antes-do-visual") => "antes de mudar o visual",
+        why if why.starts_with("antes-dos-itens") => "antes de mudar itens e Bells",
         why if why.starts_with("antes-de-restaurar") => "antes de restaurar",
         why if why.starts_with("apagado") => "perfil apagado",
         _ => "feito por você",
@@ -210,7 +277,7 @@ impl Launcher {
         Launcher {
             modes: Modes::default(), docked: false,
             shelf, profiles, page: Page::Home, modal: None, picked, focus: Do::Play, first: (picked + 2).saturating_sub(CARDS),
-            scroll: (0.0, 0.0), flash: None, portraits, version, changed: true, chosen: None, maker, luck,
+            scroll: (0.0, 0.0), flash: None, portraits, version, changed: true, chosen: None, maker, luck, place: None, lately: Vec::new(), open: false, items: None,
         }
     }
 
@@ -260,6 +327,9 @@ impl Launcher {
 
     /// whether the looks on the screen aren't the save's
     fn unsaved(&self) -> bool {
+        if let Page::Bag(packing) = &self.page {
+            return packing.bag != packing.was;
+        }
         matches!(self.page, Page::Looks { resident, looks, .. } if !self.profile().residents.iter().any(|one| one.index == resident && choice(one) == looks))
     }
 
@@ -286,16 +356,20 @@ impl Launcher {
                     })
                     .collect();
                 let seen = profile.trouble.is_none() && !profile.residents.is_empty();
+                let wide = if self.open { 308 } else { 640 };
                 all.push(button([580, 432, 640, 72], Do::Play, "Jogar", true));
                 if self.maker.is_some() && profile.trouble.is_none() && profile.residents.is_empty() {
-                    all.push(button([580, 524, 308, 56], Do::Guided, "Montar cidade", true));
+                    all.push(button([580, 524, wide, 56], Do::Guided, "Montar cidade", true));
                 } else {
-                    all.push(button([580, 524, 308, 56], Do::Dress, "Mudar visual", seen));
+                    all.push(button([580, 524, wide, 56], Do::Dress, "Mudar visual", seen));
                 }
-                all.push(button([912, 524, 308, 56], Do::Keep, "Fazer backup", profile.played()));
-                all.push(button([580, 598, 308, 56], Do::Restore, "Restaurar backup", true));
-                all.push(button([912, 598, 308, 56], Do::Remove, "Apagar perfil", profile.played() || profile.number.is_some()));
-                all.push(button([830, 28, 230, 52], Do::News, "Atualizações", true));
+                if self.open {
+                    all.push(button([912, 524, 308, 56], Do::Bag, "Itens e Bells", seen));
+                }
+                all.push(button([580, 598, 184, 56], Do::Keep, "Fazer backup", profile.played()));
+                all.push(button([779, 598, 252, 56], Do::Restore, "Restaurar backup", true));
+                all.push(button([1046, 598, 174, 56], Do::Remove, "Apagar perfil", profile.played() || profile.number.is_some()));
+                all.push(button([830, 28, 230, 52], Do::Mods, "Mods", true));
                 all.push(button([1084, 28, 136, 52], Do::Leave, "Sair", true));
                 all.push(button([658, 28, 156, 52], Do::Tongue, words::TONGUES[words::now()].1, true));
                 all.push(button(POWER, Do::Power, "", true));
@@ -309,6 +383,11 @@ impl Launcher {
                 .filter(|button| button.rect[1] + button.rect[3] > LIST[1] && button.rect[1] < LIST[1] + LIST[3])
                 .chain([button([505, 614, 270, 50], Do::Close, "Voltar", true)])
                 .collect(),
+            Page::Mods(list) => (0..list.len())
+                .map(|n| button(self.row_rect(n), Do::Switch(n), "", true))
+                .filter(|button| button.rect[1] + button.rect[3] > LIST[1] && button.rect[1] < LIST[1] + LIST[3])
+                .chain([button([340, 614, 390, 50], Do::News, "Ver se há versão nova", true), button([750, 614, 190, 50], Do::Close, "Voltar", true)])
+                .collect(),
             Page::Looks { looks, row, .. } => {
                 let mut all = Self::dress_buttons(*looks, *row);
                 all.push(button([560, 594, 326, 60], Do::Undress, "Cancelar", true));
@@ -321,6 +400,7 @@ impl Launcher {
                 button([505, 594, 270, 60], Do::Close, "Voltar", true),
             ],
             Page::Making(making) => self.making_buttons(making),
+            Page::Bag(packing) => self.bag_buttons(packing),
         }
     }
 
@@ -408,8 +488,9 @@ impl Launcher {
         match (&self.modal, &self.page) {
             (Some(Modal { yes: Some(_), .. }), _) => vec![("A", "Confirmar"), ("B", "Cancelar")],
             (Some(_), _) => vec![("A/B", "Fechar")],
-            (_, Page::Home) => vec![("A", "Confirmar"), ("Y", "Atualizações"), ("+", "Sair")],
+            (_, Page::Home) => vec![("A", "Confirmar"), ("Y", "Mods"), ("+", "Sair")],
             (_, Page::Backups(_)) => vec![("A", "Restaurar"), ("X", "Apagar backup"), ("B", "Voltar")],
+            (_, Page::Mods(_)) => vec![("A", "Ligar ou desligar"), ("Y", "Ver se há versão nova"), ("B", "Voltar")],
             (_, Page::Looks { .. }) => {
                 let mut all = vec![("L/R", "Trocar de aba"), ("←/→", "Alterar"), ("A/X", "Salvar"), ("B", "Cancelar")];
                 if self.profile().residents.len() > 1 {
@@ -418,6 +499,15 @@ impl Launcher {
                 all
             }
             (_, Page::Ways) => vec![("A", "Confirmar"), ("B", "Voltar")],
+            (_, Page::Bag(packing)) if packing.choosing.as_ref().is_some_and(|choosing| choosing.filtering.is_some()) => vec![("A", "Escolher"), ("B", "Voltar")],
+            (_, Page::Bag(packing)) if packing.choosing.is_some() => vec![("A", "Escolher"), ("L/R", "Outro grupo"), ("ZL/ZR", "Página"), ("Y", "Pesquisar"), ("+", "Filtrar"), ("X", "Esvaziar"), ("B", "Voltar")],
+            (_, Page::Bag(_)) => {
+                let mut all = vec![("A", "Escolher"), ("L/R", "Quantidade"), ("Y", "Esvaziar"), ("X", "Salvar"), ("B", "Cancelar")];
+                if self.profile().residents.len() > 1 {
+                    all.push(("ZL/ZR", "Outro morador"));
+                }
+                all
+            }
             (_, Page::Making(making)) => match making.step {
                 0 | 1 => vec![("A", "Confirmar"), ("X", "Avançar"), ("B", "Voltar")],
                 2 => vec![("←/→", "Alterar"), ("X", "Avançar"), ("B", "Voltar")],
@@ -459,16 +549,23 @@ impl Launcher {
                 _ => None,
             };
         }
+        if matches!(self.page, Page::Home) {
+            self.lately.push(key);
+            let more = self.lately.len().saturating_sub(SECRET.1);
+            self.lately.drain(..more);
+            if self.lately.len() == SECRET.1 && sum(&self.lately) == SECRET.0 {
+                self.lately.clear();
+                self.open = !self.open;
+                self.focus = if self.buttons().iter().any(|button| button.does == Do::Bag && button.on) { Do::Bag } else { Do::Play };
+                return None;
+            }
+        }
         match &self.page {
             Page::Home => match key {
-                Key::Y => return self.act(Do::News, stamp),
+                Key::Y => return self.act(Do::Mods, stamp),
                 Key::Plus => return self.act(Do::Leave, stamp),
                 Key::L | Key::R => {
                     self.modes.turn(false, key == Key::R);
-                    return None;
-                }
-                Key::Left | Key::Right if self.focus == Do::Power => {
-                    self.modes.turn(false, key == Key::Right);
                     return None;
                 }
                 Key::B => {
@@ -482,9 +579,15 @@ impl Launcher {
                 (Key::B, _) => return self.act(Do::Close, stamp),
                 _ => {}
             },
+            Page::Mods(_) => match key {
+                Key::Y => return self.act(Do::News, stamp),
+                Key::B => return self.act(Do::Close, stamp),
+                _ => {}
+            },
             Page::Looks { .. } => return self.key_looks(key, stamp),
             Page::Making(making) if making.step == 3 => return self.key_looks(key, stamp),
             Page::Making(_) => return self.key_making(key, stamp),
+            Page::Bag(_) => return self.key_bag(key, stamp),
             Page::Ways if key == Key::B => return self.act(Do::Close, stamp),
             Page::Ways => {}
         }
@@ -596,6 +699,9 @@ impl Launcher {
     /// what the keyboard gave, none when it was closed
     pub fn typed(&mut self, text: Option<String>) {
         self.changed = true;
+        if matches!(self.page, Page::Bag(_)) {
+            return text.map_or((), |text| self.typed_bag(&text));
+        }
         let (Page::Making(making), Some(text)) = (&mut self.page, text) else { return };
         let fine = fit(&text);
         if fine.is_empty() {
@@ -740,8 +846,464 @@ impl Launcher {
     }
 
     fn most_scroll(&self) -> f32 {
-        let Page::Backups(list) = &self.page else { return 0.0 };
-        (list.len() as i32 * EACH - LIST[3]).max(0) as f32
+        (self.rows() as i32 * EACH - LIST[3]).max(0) as f32
+    }
+
+    fn slot_rect(n: usize) -> Rect {
+        [48 + n as i32 % 2 * 600, 96 + n as i32 / 2 * 46, 584, 40]
+    }
+
+    /// the belt's places come after the pockets', and what's in hand after those
+    fn belt_rect(n: usize) -> Rect {
+        [135 + n as i32 * 157, 468, 151, 46]
+    }
+
+    fn there(bag: &mut Bag, n: usize) -> &mut u32 {
+        match n.checked_sub(SLOTS) {
+            None => &mut bag.slots[n],
+            Some(n) if n < BELT => &mut bag.belt[n],
+            Some(_) => &mut bag.hand,
+        }
+    }
+
+    /// why that place can't be changed, if it can't
+    fn kept_place(bag: &Bag, n: usize) -> Option<&'static str> {
+        if n < SLOTS {
+            return bag.held[n].then_some("O jogo está usando este item em um pedido. Ele só pode ser mexido lá.");
+        }
+        match bag.belt.get(n - SLOTS) {
+            Some(&here) if here != EMPTY && !belongs(here) => Some("O armário está cheio e usa este lugar. Libere os últimos espaços dele no jogo."),
+            None if bag.hand != EMPTY && !belongs(bag.hand) => Some("O que está na mão do personagem é emprestado. Ele só pode ser devolvido no jogo."),
+            _ => None,
+        }
+    }
+
+    /// that many are there, and there could be; none on an empty place or one the title keeps hold of
+    fn many(bag: &Bag, n: usize) -> Option<(u32, u32, u32)> {
+        let (kind, count, most) = pile(bag.slots[n]);
+        (bag.slots[n] != EMPTY && !bag.held[n] && most > 1).then_some((kind, count, most.max(count)))
+    }
+
+    fn bag_buttons(&self, packing: &Packing) -> Vec<Button> {
+        let mut all = Vec::new();
+        if let Some(choosing) = &packing.choosing {
+            if choosing.filtering.is_some() {
+                for n in 0..choosing.kinds.len() {
+                    all.push(button([48 + (n % ACROSS) as i32 * 398, 104 + (n / ACROSS) as i32 * 66, 388, 56], Do::Kind(n), "", true));
+                }
+                all.push(button([982, 598, 250, 60], Do::Back, "Voltar", true));
+                return all;
+            }
+            let page = self.leaf();
+            for n in (page * PER_PAGE..(page + 1) * PER_PAGE).take_while(|&n| n < choosing.list.len()) {
+                let at = (n % PER_PAGE) as i32;
+                all.push(button([48 + at % ACROSS as i32 * 398, 158 + at / ACROSS as i32 * 47, 388, 41], Do::Thing(n), "", true));
+            }
+            all.push(button([48, 94, 60, 48], Do::Group(false), "◄", true));
+            all.push(button([1172, 94, 60, 48], Do::Group(true), "►", true));
+            all.push(button([48, 598, 200, 60], Do::Find, "Pesquisar", true));
+            all.push(button([260, 598, 180, 60], Do::Filter, "Filtrar", true));
+            all.push(button([452, 598, 180, 60], Do::Empty, "Esvaziar", *Self::there(&mut packing.bag.clone(), choosing.slot) != EMPTY));
+            all.push(button([660, 598, 60, 60], Do::Leaf(false), "◄", choosing.list.len() > PER_PAGE));
+            all.push(button([890, 598, 60, 60], Do::Leaf(true), "►", choosing.list.len() > PER_PAGE));
+            all.push(button([982, 598, 250, 60], Do::Back, "Voltar", true));
+            return all;
+        }
+        for n in 0..SLOTS {
+            let rect = Self::slot_rect(n);
+            // (over the place itself, the first one under a finger counts)
+            if let Some((_, count, most)) = Self::many(&packing.bag, n) {
+                all.push(button([rect[0] + 440, rect[1], 48, 40], Do::Count(n, false), "", count > 1));
+                all.push(button([rect[0] + 534, rect[1], 48, 40], Do::Count(n, true), "", count < most));
+            }
+            all.push(button(rect, Do::Slot(n), "", true));
+        }
+        for n in 0..=BELT {
+            all.push(button(Self::belt_rect(n), Do::Slot(SLOTS + n), "", true));
+        }
+        all.push(button([48, 526, 584, 52], Do::Bells(false), "", true));
+        all.push(button([648, 526, 584, 52], Do::Bells(true), "", true));
+        all.push(button([560, 598, 326, 60], Do::Undress, "Cancelar", true));
+        all.push(button([914, 598, 318, 60], Do::Save, "Salvar", true));
+        all
+    }
+
+    /// which page of the items the outline is on
+    fn leaf(&self) -> usize {
+        match self.modal.as_ref().map_or(self.focus, |modal| modal.back) {
+            Do::Thing(n) => n / PER_PAGE,
+            _ => 0,
+        }
+    }
+
+    fn key_bag(&mut self, key: Key, stamp: &str) -> Option<Outcome> {
+        let Page::Bag(packing) = &mut self.page else { return None };
+        let focus = self.focus;
+        if let Some(choosing) = &packing.choosing {
+            let count = choosing.list.len();
+            if choosing.filtering.is_some() {
+                let count = choosing.kinds.len();
+                self.focus = match (key, focus) {
+                    (Key::A, _) => return self.act(focus, stamp),
+                    (Key::B | Key::Plus, _) => return self.act(Do::Back, stamp),
+                    (Key::Left, Do::Kind(n)) => Do::Kind(n.saturating_sub(1)),
+                    (Key::Right, Do::Kind(n)) => Do::Kind((n + 1).min(count - 1)),
+                    (Key::Up, Do::Kind(n)) => Do::Kind(if n >= ACROSS { n - ACROSS } else { n }),
+                    (Key::Down, Do::Kind(n)) if n + ACROSS < count => Do::Kind(n + ACROSS),
+                    (Key::Down, Do::Kind(_)) => Do::Back,
+                    (Key::Up, _) => Do::Kind(count - 1),
+                    _ => focus,
+                };
+                return None;
+            }
+            let does = match (key, focus) {
+                (Key::A, _) => focus,
+                (Key::B, _) => Do::Back,
+                (Key::X, _) => Do::Empty,
+                (Key::Y, _) => Do::Find,
+                (Key::Plus, _) => Do::Filter,
+                (Key::L | Key::R, _) => Do::Group(key == Key::R),
+                (Key::ZL | Key::ZR, _) => Do::Leaf(key == Key::ZR),
+                // the items go on past the page
+                (Key::Up, Do::Thing(n)) => Do::Thing(n.saturating_sub(if n >= ACROSS { ACROSS } else { 0 })),
+                (Key::Down, Do::Thing(n)) if n + ACROSS < count => Do::Thing(n + ACROSS),
+                // into a last row that's shorter
+                (Key::Down, Do::Thing(n)) if n / ACROSS < (count - 1) / ACROSS => Do::Thing(count - 1),
+                (Key::Left, Do::Thing(n)) => Do::Thing(n.saturating_sub(1)),
+                (Key::Right, Do::Thing(n)) => Do::Thing((n + 1).min(count - 1)),
+                _ => {
+                    self.walk(key);
+                    return None;
+                }
+            };
+            if key != Key::A && matches!(does, Do::Thing(_)) {
+                self.focus = does;
+                return None;
+            }
+            return self.act(does, stamp);
+        }
+        match (key, focus) {
+            (Key::A, _) => return self.act(focus, stamp),
+            (Key::X, _) => return self.act(Do::Save, stamp),
+            (Key::B, _) => return self.act(Do::Undress, stamp),
+            (Key::Y, Do::Slot(_)) => return self.act(Do::Empty, stamp),
+            (Key::L | Key::R, Do::Slot(n)) if n < SLOTS => return self.act(Do::Count(n, key == Key::R), stamp),
+            (Key::ZL | Key::ZR, _) => {
+                let who = &self.profiles[self.picked].residents;
+                let now = who.iter().position(|one| one.index == packing.resident).unwrap_or(0);
+                if who.len() > 1 {
+                    if packing.bag != packing.was {
+                        self.say("Salve ou cancele as mudanças antes de trocar de morador.");
+                        return None;
+                    }
+                    let next = (now + if key == Key::ZR { 1 } else { who.len() - 1 }) % who.len();
+                    self.open_bag(next);
+                }
+            }
+            (Key::Up | Key::Down | Key::Left | Key::Right, _) => self.walk(key),
+            _ => {}
+        }
+        None
+    }
+
+    /// the pockets of that one of the residents
+    fn open_bag(&mut self, who: usize) {
+        if self.items.is_none() {
+            match Items::read(&self.shelf.root().join("update.cia")) {
+                Ok(items) => self.items = Some(items),
+                Err(error) => return self.say(tf("Não deu para abrir os itens: {0}.", &[&known(error)])),
+            }
+        }
+        let profile = self.profile();
+        let Some((resident, name)) = profile.residents.get(who).map(|one| (one.index, one.name.clone())) else { return };
+        match self.shelf.bag(profile, resident) {
+            Ok(bag) => (self.page, self.focus) = (Page::Bag(Box::new(Packing { resident, name, was: bag.clone(), bag, choosing: None })), Do::Slot(0)),
+            Err(error) => self.say(tf("Não deu para abrir os itens: {0}.", &[&known(error)])),
+        }
+    }
+
+    /// the list again, the outline on that item if it's there
+    fn list_things(&mut self, item: u32) {
+        let (Page::Bag(packing), Some(items)) = (&mut self.page, &self.items) else { return };
+        let Some(choosing) = &mut packing.choosing else { return };
+        if choosing.kinds.is_empty() {
+            let there: Vec<usize> = (0x3000..0x4000).filter(|&item| belongs(item)).filter_map(|item| items.group(item)).collect();
+            choosing.kinds = [ALL].into_iter().chain((0..GROUPS.len()).filter(|group| choosing.slot < SLOTS || there.contains(group))).collect();
+        }
+        let group = if choosing.search.is_empty() { choosing.group } else { choosing.within };
+        choosing.list = items.list(group, &choosing.search);
+        if choosing.slot >= SLOTS {
+            // anything left and right take, the tools first
+            choosing.list.retain(|&one| belongs(one.into()));
+            choosing.list.sort_by_key(|&one| items.group(one.into()) != Some(TOOLS));
+        }
+        self.focus = match choosing.list.iter().position(|&one| u32::from(one) == item) {
+            _ if choosing.list.is_empty() => Do::Find,
+            at => Do::Thing(at.unwrap_or(0)),
+        };
+    }
+
+    /// what the bag's own buttons do, none if it isn't one of those
+    fn act_bag(&mut self, does: Do, stamp: &str) -> Option<Option<Outcome>> {
+        let leaf = self.leaf();
+        let Page::Bag(packing) = &mut self.page else { return None };
+        match does {
+            Do::Slot(slot) if Self::kept_place(&packing.bag, slot).is_some() => {
+                let why = Self::kept_place(&packing.bag, slot).unwrap();
+                self.say(why);
+            }
+            Do::Slot(slot) if slot >= SLOTS => {
+                let here = *Self::there(&mut packing.bag, slot);
+                packing.choosing = Some(Choosing { slot, group: ALL, search: String::new(), within: ALL, list: Vec::new(), kinds: Vec::new(), filtering: None });
+                self.list_things(here);
+            }
+            Do::Slot(slot) => {
+                let here = pile(packing.bag.slots[slot]).0;
+                let group = self.items.as_ref().and_then(|items| items.group(here));
+                // an empty place goes on from the last one picked
+                let (group, search, here) = match (group, &self.place) {
+                    (Some(group), _) => (group, String::new(), here),
+                    (None, Some(place)) => place.clone(),
+                    (None, None) => (0, String::new(), here),
+                };
+                packing.choosing = Some(Choosing { slot, group, search, within: ALL, list: Vec::new(), kinds: Vec::new(), filtering: None });
+                self.list_things(here);
+            }
+            Do::Count(n, up) => {
+                self.focus = Do::Slot(n);
+                if let Some((kind, count, most)) = Self::many(&packing.bag, n) {
+                    packing.bag.slots[n] = piled(kind, if up { (count + 1).min(most) } else { (count - 1).max(1) });
+                }
+            }
+            Do::Empty => {
+                let slot = match (&packing.choosing, self.focus) {
+                    (Some(choosing), _) => choosing.slot,
+                    (None, Do::Slot(n)) => n,
+                    _ => return Some(None),
+                };
+                if let Some(why) = Self::kept_place(&packing.bag, slot) {
+                    self.say(why);
+                    return Some(None);
+                }
+                *Self::there(&mut packing.bag, slot) = EMPTY;
+                (packing.choosing, self.focus) = (None, Do::Slot(slot));
+            }
+            Do::Thing(n) => {
+                let Some(choosing) = packing.choosing.take() else { return Some(None) };
+                if let Some(&item) = choosing.list.get(n) {
+                    *Self::there(&mut packing.bag, choosing.slot) = item.into();
+                    if choosing.slot < SLOTS {
+                        self.place = Some((choosing.group, choosing.search, item.into()));
+                    }
+                }
+                self.focus = Do::Slot(choosing.slot);
+                // one there already keeps its place, this one would only fill the pockets
+                let item = if choosing.slot < SLOTS { packing.bag.slots[choosing.slot] } else { EMPTY };
+                let others = packing.bag.belt.iter().chain([&packing.bag.hand]);
+                if tool(item).is_some() && others.into_iter().any(|&other| tool(other) == tool(item) && !better(item, other)) {
+                    self.say("Já há uma ferramenta deste tipo no cinto. Esta vai ficar ocupando um espaço do bolso.");
+                }
+            }
+            Do::Group(up) => {
+                let Some(choosing) = &mut packing.choosing else { return Some(None) };
+                // from a search back to the group it was in
+                if choosing.search.is_empty() {
+                    let (kinds, at) = (&choosing.kinds, choosing.kinds.iter().position(|&kind| kind == choosing.group).unwrap_or(0));
+                    choosing.group = kinds[(at + if up { 1 } else { kinds.len() - 1 }) % kinds.len()];
+                }
+                choosing.search.clear();
+                self.list_things(EMPTY);
+            }
+            Do::Leaf(up) => {
+                let Some(choosing) = &packing.choosing else { return Some(None) };
+                let pages = choosing.list.len().div_ceil(PER_PAGE);
+                if pages > 0 {
+                    self.focus = Do::Thing((leaf + if up { 1 } else { pages - 1 }) % pages * PER_PAGE);
+                }
+            }
+            Do::Filter => {
+                let Some(choosing) = &mut packing.choosing else { return Some(None) };
+                let now = if choosing.search.is_empty() { choosing.group } else { choosing.within };
+                choosing.filtering = Some(self.focus);
+                self.focus = Do::Kind(choosing.kinds.iter().position(|&kind| kind == now).unwrap_or(0));
+            }
+            Do::Kind(n) => {
+                let Some(choosing) = &mut packing.choosing else { return Some(None) };
+                choosing.filtering = None;
+                let kind = choosing.kinds.get(n).copied().unwrap_or(ALL);
+                *if choosing.search.is_empty() { &mut choosing.group } else { &mut choosing.within } = kind;
+                self.list_things(EMPTY);
+            }
+            Do::Back if packing.choosing.as_ref().is_some_and(|choosing| choosing.filtering.is_some()) => {
+                if let Some(was) = packing.choosing.as_mut().and_then(|choosing| choosing.filtering.take()) {
+                    self.focus = was;
+                }
+            }
+            Do::Find => {
+                let search = packing.choosing.as_ref().map_or(String::new(), |choosing| choosing.search.clone());
+                return Some(Some(Outcome::Type(t("Parte do nome do item, como o jogo o escreve"), search, 20)));
+            }
+            Do::Back => {
+                if let Some(choosing) = packing.choosing.take() {
+                    self.focus = Do::Slot(choosing.slot);
+                }
+            }
+            Do::Bells(bank) => {
+                let (guide, now) = if bank { ("Bells no banco, até 999.999.999", packing.bag.bank) } else { ("Bells na carteira, até 99.999", packing.bag.wallet) };
+                return Some(Some(Outcome::Type(t(guide), now.to_string(), 9)));
+            }
+            Do::Undress if packing.bag != packing.was => self.ask("Sair sem salvar os itens e os Bells? As mudanças serão perdidas.", Do::Undress),
+            Do::Undress => self.home(Do::Bag),
+            Do::Save if packing.bag == packing.was => self.home(Do::Play),
+            Do::Save => {
+                let (resident, bag) = (packing.resident, packing.bag.clone());
+                match self.shelf.pack(&self.profile().clone(), resident, &bag, stamp) {
+                    Ok(()) => {
+                        self.home(Do::Play);
+                        self.say("Itens e Bells salvos. O save de antes ficou guardado nos backups.");
+                    }
+                    Err(error) => self.say(tf("Nada foi mudado: {0}.", &[&known(error)])),
+                }
+            }
+            _ => return None,
+        }
+        Some(None)
+    }
+
+    fn typed_bag(&mut self, text: &str) {
+        let Page::Bag(packing) = &mut self.page else { return };
+        if let Some(choosing) = &mut packing.choosing {
+            (choosing.search, choosing.within) = (text.trim().to_owned(), ALL);
+            self.list_things(EMPTY);
+            return;
+        }
+        let Do::Bells(bank) = self.focus else { return };
+        // however it's written, points and all
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        let Ok(bells) = digits.parse::<u64>() else { return self.say("Escreva a quantia só com números.") };
+        if bank {
+            packing.bag.bank = bells.min(BANK_MOST.into()) as u32;
+        } else {
+            packing.bag.wallet = bells.min(WALLET_MOST.into()) as u32;
+            if bells > WALLET_MOST.into() {
+                self.say("A carteira do jogo leva até 99.999 Bells. O resto pode ir no banco.");
+            }
+        }
+    }
+
+    fn draw_bag(&self, canvas: &mut Canvas, focus: Option<Do>, packing: &Packing) {
+        let named = |item: u32| self.items.as_ref().and_then(|items| items.name(item)).unwrap_or(t("item do jogo")).to_owned();
+        let row = |canvas: &mut Canvas, rect: Rect, does: Do| {
+            if focus == Some(does) {
+                Self::outline(canvas, rect, 14);
+                canvas.fill(rect, 14, WARM, 255);
+            } else {
+                canvas.framed(rect, 14, CREAM, EDGE, 3);
+            }
+        };
+        let icon = |canvas: &mut Canvas, item: u32, rect: Rect| {
+            if let Some(pixels) = self.items.as_ref().and_then(|items| items.picture(item)) {
+                canvas.cutout(&pixels, PICTURE as i32, rect);
+            }
+        };
+        if let Some(choosing) = &packing.choosing {
+            let kind = |kind: usize| t(match GROUPS.get(kind) {
+                Some((name, _)) => name,
+                None if choosing.slot >= SLOTS => "Tudo que vai no cinto",
+                None => "Todos os itens",
+            });
+            if choosing.filtering.is_some() {
+                canvas.text(t("Mostrar só"), 48, 54, 38, DARK, Side::Left);
+                let now = if choosing.search.is_empty() { choosing.group } else { choosing.within };
+                for one in self.bag_buttons(packing) {
+                    let Do::Kind(n) = one.does else { continue };
+                    row(canvas, one.rect, one.does);
+                    // the one it's on has a dot too, not only another color
+                    let on = choosing.kinds[n] == now;
+                    if on {
+                        canvas.fill([one.rect[0] + 18, one.rect[1] + 21, 14, 14], 7, GREEN, 255);
+                    }
+                    let left = if on { 44 } else { 20 };
+                    canvas.text(&canvas.fitted(kind(choosing.kinds[n]), 23, one.rect[2] - left - 14), one.rect[0] + left, one.rect[1] + 28, 23, if on { GREEN } else { DARK }, Side::Left);
+                }
+                return;
+            }
+            canvas.text(t("Escolha um item"), 48, 54, 38, DARK, Side::Left);
+            let title = match (choosing.search.is_empty(), choosing.within) {
+                (true, _) => kind(choosing.group).to_owned(),
+                (false, ALL) => tf("Busca: {0}", &[&choosing.search]),
+                (false, within) => format!("{} · {}", tf("Busca: {0}", &[&choosing.search]), kind(within)),
+            };
+            canvas.text(&canvas.fitted(&title, 32, 760), 640, 118, 32, GREEN, Side::Middle);
+            canvas.text(&tf("{0} no total", &[&grouped(choosing.list.len() as u32)]), 1156, 118, 21, FAINT, Side::Right);
+            if choosing.list.is_empty() {
+                canvas.text(t("Nenhum item com esse nome."), 640, 340, 28, SOFT, Side::Middle);
+            }
+            for one in self.bag_buttons(packing) {
+                let Do::Thing(n) = one.does else { continue };
+                row(canvas, one.rect, one.does);
+                icon(canvas, choosing.list[n].into(), [one.rect[0] + 9, one.rect[1] + 3, 35, 35]);
+                canvas.text(&canvas.fitted(&named(choosing.list[n].into()), 22, one.rect[2] - 66), one.rect[0] + 52, one.rect[1] + 21, 22, DARK, Side::Left);
+            }
+            let pages = choosing.list.len().div_ceil(PER_PAGE).max(1);
+            canvas.text(&tf("{0} de {1}", &[&(self.leaf() + 1), &pages]), 805, 628, 24, DARK, Side::Middle);
+            return;
+        }
+        canvas.text(&tf("Bolsa de {0}", &[&packing.name]), 48, 54, 38, DARK, Side::Left);
+        if self.unsaved() {
+            canvas.framed([1012, 32, 220, 44], 22, 0xFFF4D6, 0xE0A63C, 2);
+            canvas.text(t("Ainda não salvo"), 1122, 54, 23, 0x8A5200, Side::Middle);
+        }
+        for (n, &item) in packing.bag.slots.iter().enumerate() {
+            let rect = Self::slot_rect(n);
+            row(canvas, rect, Do::Slot(n));
+            let y = rect[1] + 20;
+            canvas.text(&(n + 1).to_string(), rect[0] + 30, y, 18, SOFT, Side::Middle);
+            if item == EMPTY {
+                canvas.text(t("vazio"), rect[0] + 60, y, 22, SOFT, Side::Left);
+                continue;
+            }
+            let many = Self::many(&packing.bag, n);
+            icon(canvas, item, [rect[0] + 52, y - 18, 36, 36]);
+            canvas.text(&canvas.fitted(&named(item), 23, if many.is_some() { 330 } else { 470 }), rect[0] + 98, y, 23, DARK, Side::Left);
+            if let Some((_, count, most)) = many {
+                for (sign, x, on) in [("-", 464, count > 1), ("+", 558, count < most)] {
+                    canvas.text(sign, rect[0] + x, y - 1, 32, if on { ORANGE } else { EDGE }, Side::Middle);
+                }
+                canvas.text(&count.to_string(), rect[0] + 511, y, 24, GREEN, Side::Middle);
+            }
+        }
+        canvas.text(t("Cinto"), 60, 491, 25, DARK, Side::Left);
+        for (n, &item) in packing.bag.belt.iter().chain([&packing.bag.hand]).enumerate() {
+            let rect = Self::belt_rect(n);
+            row(canvas, rect, Do::Slot(SLOTS + n));
+            let (held, taken) = (n == BELT, item != EMPTY && !belongs(item) && n < BELT);
+            if item == EMPTY || taken {
+                let label = if held { "mão vazia" } else if taken { "armário" } else { "vazio" };
+                canvas.text(t(label), rect[0] + rect[2] / 2, 491, 19, SOFT, Side::Middle);
+                continue;
+            }
+            icon(canvas, item, [rect[0] + 6, 473, 36, 36]);
+            if held {
+                canvas.text(t("na mão"), rect[0] + 46, 502, 14, GREEN, Side::Left);
+            }
+            canvas.text(&canvas.fitted(&named(item), 17, rect[2] - 50), rect[0] + 46, if held { 484 } else { 491 }, 17, if held { GREEN } else { DARK }, Side::Left);
+        }
+        for (bank, label, bells) in [(false, "Carteira", packing.bag.wallet), (true, "Banco", packing.bag.bank)] {
+            let rect = [48 + bank as i32 * 600, 526, 584, 52];
+            row(canvas, rect, Do::Bells(bank));
+            canvas.text(t(label), rect[0] + 20, 552, 25, DARK, Side::Left);
+            canvas.text(&tf("{0} Bells", &[&grouped(bells)]), rect[0] + 564, 552, 26, GREEN, Side::Right);
+        }
+    }
+
+    /// how many rows a page that's a list has
+    fn rows(&self) -> usize {
+        match &self.page { Page::Backups(list) => list.len(), Page::Mods(list) => list.len(), _ => 0 }
+    }
+
+    fn row_do(&self, n: usize) -> Do {
+        if matches!(self.page, Page::Mods(_)) { Do::Switch(n) } else { Do::Backup(n) }
     }
 
     /// has that row of the backups in sight
@@ -752,35 +1314,76 @@ impl Launcher {
 
     /// a finger that moved up or down by that many pixels
     pub fn drag(&mut self, down: i32) {
-        let Page::Backups(list) = &self.page else { return };
-        if self.modal.is_some() {
+        let count = self.rows();
+        if self.modal.is_some() || count == 0 {
             return;
         }
-        let count = list.len();
         let to = (self.scroll.1 - down as f32).clamp(0.0, self.most_scroll());
         (self.scroll, self.changed) = ((to, to), true);
         // the outline stays where it can be seen
-        if let Do::Backup(n) = self.focus {
+        if let Do::Backup(n) | Do::Switch(n) = self.focus {
             let (least, most) = ((to / EACH as f32).ceil() as usize, ((to as i32 + LIST[3]) / EACH - 1).max(0) as usize);
-            self.focus = Do::Backup(n.clamp(least, most.max(least)).min(count - 1));
+            self.focus = self.row_do(n.clamp(least, most.max(least)).min(count - 1));
         }
     }
 
     /// the outline to the closest button that way
     fn walk(&mut self, key: Key) {
+        // on the bag's lines left and right go to the next one there, some below is nearer
+        if let (None, Page::Bag(packing), Key::Left | Key::Right) = (&self.modal, &self.page, key) {
+            let right = key == Key::Right;
+            let to = |n: usize, first: usize, last: usize| if right { (n + 1).min(last) } else { n.saturating_sub(1).max(first) };
+            let to = match self.focus {
+                _ if packing.choosing.is_some() => None,
+                Do::Slot(n) if n < SLOTS => Some(Do::Slot(to(n, n & !1, n | 1))),
+                Do::Slot(n) => Some(Do::Slot(to(n, SLOTS, SLOTS + BELT))),
+                Do::Bells(_) => Some(Do::Bells(right)),
+                Do::Undress | Do::Save => Some(if right { Do::Save } else { Do::Undress }),
+                _ => None,
+            };
+            if let Some(to) = to {
+                self.focus = to;
+                return;
+            }
+        }
+        // the first page is lines of buttons next to the cards: left and right stay on the line, up and down go to the next one
+        let card = matches!(self.focus, Do::Pick(_) | Do::New);
+        if let (None, Page::Home, false) = (&self.modal, &self.page, card && matches!(key, Key::Up | Key::Down)) {
+            // (the one for how fast it goes is L's and R's)
+            let all: Vec<Button> = self.buttons().into_iter().filter(|b| b.on && !matches!(b.does, Do::Power | Do::Pick(_) | Do::New)).collect();
+            let from = self.buttons().iter().find(|b| b.does == self.focus).map_or([580, 432, 640, 72], |b| b.rect);
+            let middle = |rect: Rect, side: usize| rect[side] + rect[side + 2] / 2;
+            let aside = |b: &&Button| (middle(b.rect, 0) - middle(from, 0)).abs();
+            let to = match key {
+                Key::Right if card => all.iter().min_by_key(|b| ((middle(b.rect, 1) - middle(from, 1)).abs(), b.rect[0])),
+                Key::Left | Key::Right => all.iter().filter(|b| b.rect[1] == from[1] && b.rect[0] != from[0] && (b.rect[0] > from[0]) == (key == Key::Right)).min_by_key(aside),
+                _ => {
+                    let down = key == Key::Down;
+                    let far = |b: &Button| if down { b.rect[1] - from[1] } else { from[1] - b.rect[1] };
+                    all.iter().filter(|b| far(b) > 0).min_by_key(|b| (far(b), aside(b)))
+                }
+            };
+            if let Some(to) = to {
+                self.focus = to.does;
+            } else if key == Key::Left && !card {
+                self.first = self.first.min(self.picked).max((self.picked + 1).saturating_sub(CARDS));
+                self.focus = Do::Pick(self.picked);
+            }
+            return;
+        }
         // the lists go on past what's shown
         let (at, count) = match (&self.page, self.focus) {
             _ if self.modal.is_some() => (0, 0),
             (Page::Home, Do::Pick(n)) => (n, self.profiles.len() + 1),
             (Page::Home, Do::New) => (self.profiles.len(), self.profiles.len() + 1),
-            (Page::Backups(list), Do::Backup(n)) => (n, list.len()),
-            (Page::Backups(list), Do::Close) if key == Key::Up => (list.len(), list.len() + 1),
+            (Page::Backups(_), Do::Backup(n)) | (Page::Mods(_), Do::Switch(n)) => (n, self.rows()),
+            (Page::Backups(_), Do::Close) | (Page::Mods(_), Do::Close | Do::News) if key == Key::Up => (self.rows(), self.rows() + 1),
             _ => (0, 0),
         };
         if count > 0 && (key == Key::Up && at > 0 || key == Key::Down && at + 1 < count) {
             let to = if key == Key::Up { at - 1 } else { at + 1 };
-            if matches!(self.page, Page::Backups(_)) {
-                self.focus = Do::Backup(to);
+            if self.rows() > 0 {
+                self.focus = self.row_do(to);
                 return self.reveal(to);
             }
             self.first = self.first.min(to).max((to + 1).saturating_sub(CARDS));
@@ -790,8 +1393,11 @@ impl Launcher {
             }
             return;
         }
+        if card && matches!(self.page, Page::Home) && self.modal.is_none() {
+            return;
+        }
         // (the rows may still be on their way, where they are says nothing)
-        if let (None, Page::Backups(_), Do::Backup(_)) = (&self.modal, &self.page, self.focus) {
+        if let (None, Page::Backups(_), Do::Backup(_)) | (None, Page::Mods(_), Do::Switch(_)) = (&self.modal, &self.page, self.focus) {
             if key == Key::Down {
                 self.focus = Do::Close;
             }
@@ -803,7 +1409,7 @@ impl Launcher {
         let best = all
             .iter()
             // (X does that on the row itself)
-            .filter(|button| button.on && button.does != self.focus && !matches!(button.does, Do::Discard(_) | Do::Species(_) | Do::Turn(..)))
+            .filter(|button| button.on && button.does != self.focus && !matches!(button.does, Do::Discard(_) | Do::Species(_) | Do::Turn(..) | Do::Count(..) | Do::Group(_)))
             .filter_map(|button| {
                 let to = middle(button.rect);
                 let (dx, dy) = (to.0 - from.0, to.1 - from.1);
@@ -817,11 +1423,7 @@ impl Launcher {
             })
             .min_by_key(|&(far, _)| far);
         if let Some((_, does)) = best {
-            // to the cards: the one that's picked
-            self.focus = match does {
-                Do::Pick(_) | Do::New if (self.first..self.first + CARDS).contains(&self.picked) && key == Key::Left => Do::Pick(self.picked),
-                does => does,
-            };
+            self.focus = does;
         }
     }
 
@@ -833,12 +1435,14 @@ impl Launcher {
                 return None;
             }
         }
-        let listed = |does: Do| matches!(does, Do::Backup(_) | Do::Discard(_));
+        let listed = |does: Do| matches!(does, Do::Backup(_) | Do::Discard(_) | Do::Switch(_));
         let does = self.buttons().into_iter().find(|button| button.on && inside(button.rect, at) && (!listed(button.does) || inside(LIST, at)))?.does;
         self.changed = true;
         self.focus = match does {
             Do::Turn(row, _) | Do::Try(row, _) => Do::Row(row),
             Do::Discard(n) => Do::Backup(n),
+            // the page it's on is told by it
+            Do::Leaf(_) | Do::Power => self.focus,
             does => does,
         };
         self.act(does, stamp)
@@ -848,12 +1452,20 @@ impl Launcher {
         if self.modal.is_none() && self.act_making(does, stamp) {
             return None;
         }
+        if self.modal.is_none() {
+            if let Some(outcome) = self.act_bag(does, stamp) {
+                return outcome;
+            }
+        }
         match does {
+            Do::Bag => self.open_bag(0),
+            // (the bag's own, seen to above)
+            Do::Slot(_) | Do::Count(..) | Do::Empty | Do::Bells(_) | Do::Thing(_) | Do::Group(_) | Do::Leaf(_) | Do::Find | Do::Filter | Do::Kind(_) => {}
             Do::Tongue => words::speak(words::now() + 1),
             Do::Power => self.modes.handheld = (self.modes.handheld + 1) % MODES.len(),
             Do::Write => {
                 let Page::Making(making) = &self.page else { return None };
-                return Some(if making.step == 0 { Outcome::Type(t("Seu nome, até 8 letras"), making.name.clone()) } else { Outcome::Type(t("Nome da cidade, até 8 letras"), making.town.clone()) });
+                return Some(if making.step == 0 { Outcome::Type(t("Seu nome, até 8 letras"), making.name.clone(), 8) } else { Outcome::Type(t("Nome da cidade, até 8 letras"), making.town.clone(), 8) });
             }
             Do::Tab(clothes) => {
                 let (_, row) = self.dressing()?;
@@ -963,6 +1575,20 @@ impl Launcher {
                 self.ask(format!("{} {kept}", tf("Apagar o Perfil {0}?", &[&who])).trim_end(), Do::Remove);
             }
             Do::Yes => return self.agreed(stamp),
+            Do::Mods => {
+                let list = Extras::new(self.shelf.root()).list();
+                self.focus = if list.is_empty() { Do::Close } else { Do::Switch(0) };
+                (self.page, self.scroll) = (Page::Mods(list), (0.0, 0.0));
+            }
+            Do::Switch(n) => {
+                let mut extras = Extras::new(self.shelf.root());
+                let Page::Mods(list) = &mut self.page else { return None };
+                let one = list.get_mut(n)?;
+                match extras.turn(&one.key) {
+                    Ok(()) => one.on = extras.on(&one.key),
+                    Err(error) => self.say(tf("Não consegui guardar a mudança: {0}.", &[&error])),
+                }
+            }
             Do::News => {
                 self.say("Procurando uma versão nova...");
                 return Some(Outcome::Look);
@@ -970,6 +1596,7 @@ impl Launcher {
             Do::Close => match self.modal.take() {
                 Some(modal) => self.focus = modal.back,
                 None if matches!(self.page, Page::Ways) => self.home(Do::New),
+                None if matches!(self.page, Page::Mods(_)) => self.home(Do::Mods),
                 None => self.home(Do::Restore),
             },
             Do::Leave => return Some(Outcome::Leave),
@@ -981,7 +1608,7 @@ impl Launcher {
         let modal = self.modal.take()?;
         let profile = self.profile().clone();
         match (modal.yes?, self.chosen.take()) {
-            (Do::Undress, _) => self.home(Do::Dress),
+            (Do::Undress, _) => self.home(if matches!(self.page, Page::Bag(_)) { Do::Bag } else { Do::Dress }),
             (Do::Back, _) => self.home(Do::Play),
             (Do::Discard(n), Some(backup)) => {
                 let done = self.shelf.discard(&backup);
@@ -1055,9 +1682,11 @@ impl Launcher {
         match &self.page {
             Page::Home => self.draw_home(canvas, focus),
             Page::Backups(_) => self.draw_backups(canvas, focus),
+            Page::Mods(_) => self.draw_mods(canvas, focus),
             Page::Looks { .. } => self.draw_looks(canvas, focus),
             Page::Ways => self.draw_ways(canvas, focus),
             Page::Making(_) => self.draw_making(canvas, focus),
+            Page::Bag(packing) => self.draw_bag(canvas, focus, packing),
         }
         for button in self.page_buttons().iter().filter(|button| !button.label.is_empty() && !matches!(button.does, Do::Discard(_))) {
             self.draw_button(canvas, button, focus);
@@ -1075,7 +1704,7 @@ impl Launcher {
         }
         self.draw_guide(canvas);
         if matches!(self.page, Page::Home) {
-            self.draw_power(canvas, focus == Some(Do::Power));
+            self.draw_power(canvas);
         }
     }
 
@@ -1096,11 +1725,7 @@ impl Launcher {
     }
 
     /// the way the game is drawn in handheld mode, and on the dock. The one in use now is green
-    fn draw_power(&self, canvas: &mut Canvas, lit: bool) {
-        if lit {
-            Self::outline(canvas, POWER, 15);
-            canvas.fill(POWER, 15, WARM, 255);
-        }
+    fn draw_power(&self, canvas: &mut Canvas) {
         let mode = self.modes.mode();
         let [mut x, top, _, height] = POWER;
         let y = top + height / 2;
@@ -1161,7 +1786,9 @@ impl Launcher {
             canvas.framed(button.rect, 18, fill, if pushed { ORANGE } else { EDGE }, 3);
         }
         let [left, top, width, height] = button.rect;
-        let size = if matches!(button.does, Do::Play) { 36 } else if matches!(button.does, Do::Turn(..) | Do::Species(_)) { 40 } else { 26 };
+        let size = if matches!(button.does, Do::Play) { 36 } else if matches!(button.does, Do::Turn(..) | Do::Species(_)) { 40 } else if matches!(button.does, Do::Keep | Do::Restore | Do::Remove) { 24 } else { 26 };
+        // the console's letters are wider than some: always w/ room on both sides
+        let size = (16..=size).rev().find(|&size| canvas.length(&button.label, size) + 32 <= width).unwrap_or(size);
         canvas.text(&button.label, left + width / 2, top + height / 2, size, ink, Side::Middle);
         if lit && green {
             // green on a screen across the room: the arrow says it again
@@ -1284,10 +1911,53 @@ impl Launcher {
             canvas.text(t("Apagar"), out[0] + 46, y, 20, RED, Side::Middle);
         }
         canvas.clip = (0, 720);
+        self.draw_scroll(canvas);
+    }
+
+    /// what's on top of the title: a switch at the right of each, and whose it is
+    fn draw_mods(&self, canvas: &mut Canvas, focus: Option<Do>) {
+        let Page::Mods(list) = &self.page else { return };
+        canvas.text("Mods", 140, 46, 40, DARK, Side::Left);
+        canvas.text(t("Vale a partir da próxima vez que o jogo abrir."), 140, 84, 20, SOFT, Side::Left);
+        if list.is_empty() {
+            canvas.text(t("Nenhum mod no cartão"), 640, 320, 32, DARK, Side::Middle);
+            canvas.text(t("Cada mod é uma pasta dentro de switch/acnl/mods."), 640, 366, 22, SOFT, Side::Middle);
+            return;
+        }
+        canvas.text(&tf("{0} de {1} ligados", &[&list.iter().filter(|one| one.on).count(), &list.len()]), 1140, 62, 26, FAINT, Side::Right);
+        canvas.clip = (LIST[1] - 8, LIST[1] + LIST[3] + 2);
+        for (n, one) in list.iter().enumerate() {
+            let rect = self.row_rect(n);
+            if rect[1] + rect[3] + 8 < canvas.clip.0 || rect[1] - 8 > canvas.clip.1 {
+                continue;
+            }
+            if focus == Some(Do::Switch(n)) {
+                Self::outline(canvas, rect, 16);
+                Self::pointer(canvas, rect);
+                canvas.fill(rect, 16, WARM, 255);
+            } else {
+                canvas.framed(rect, 16, CREAM, EDGE, 3);
+            }
+            let ink = if one.on { DARK } else { SOFT };
+            canvas.text(&canvas.fitted(&known(one.name.clone()), 25, 520), 164, rect[1] + 23, 25, ink, Side::Left);
+            canvas.text(&canvas.fitted(&known(one.tells.clone()), 19, 640), 164, rect[1] + 51, 19, SOFT, Side::Left);
+            let whose = if one.who.is_empty() { String::new() } else { tf("por {0}", &[&one.who]) };
+            canvas.text(&canvas.fitted(&whose, 18, 200), 890, rect[1] + 23, 18, FAINT, Side::Right);
+            // told by where the knob is and by the word, not by the color alone
+            let [left, top, wide, high] = [1026, rect[1] + 19, 64, 32];
+            canvas.fill([left, top, wide, high], 16, if one.on { GREEN } else { 0xC9BDA6 }, 255);
+            canvas.fill([if one.on { left + wide - 28 } else { left + 4 }, top + 4, 24, 24], 12, 0xFFFFFF, 255);
+            canvas.text(t(if one.on { "Ligado" } else { "Desligado" }), 1014, rect[1] + 35, 20, if one.on { GREEN } else { SOFT }, Side::Right);
+        }
+        canvas.clip = (0, 720);
+        self.draw_scroll(canvas);
+    }
+
+    fn draw_scroll(&self, canvas: &mut Canvas) {
         let most = self.most_scroll();
         if most > 0.0 {
             let [_, top, _, height] = LIST;
-            let size = height * height / (list.len() as i32 * EACH);
+            let size = height * height / (self.rows() as i32 * EACH);
             canvas.fill([1130, top, 10, height], 5, 0xE3C98F, 255);
             canvas.fill([1130, top + ((height - size) as f32 * self.scroll.0 / most) as i32, 10, size], 5, DARK, 255);
         }
@@ -1741,21 +2411,29 @@ mod tests {
             assert!(pixels[3] == 0 && pixels.chunks(4).all(|p| p[..3].iter().all(|&c| c <= p[3])));
             std::fs::write(format!("{out}/aviso-{name}.bin"), [&(wide as u32).to_le_bytes()[..], &(tall as u32).to_le_bytes()[..], &pixels[..]].concat()).unwrap();
         }
+        // there's room on both sides of what's on the buttons, in every language
+        for ways in words::WORDS.iter().filter(|ways| ["Fazer backup", "Restaurar backup", "Apagar perfil"].contains(&ways[0])) {
+            let width = menu.buttons().iter().find(|b| b.rect[1] == 598 && b.does == match ways[0] { "Fazer backup" => Do::Keep, "Restaurar backup" => Do::Restore, _ => Do::Remove }).unwrap().rect[2];
+// (the console's letters are up to a third wider than the ones here)
+            for word in ways { assert!(plain.length(word, 24) * 4 / 3 + 12 <= width, "{word}"); }
+        }
         assert!(menu.key(Key::L, "").is_none() && menu.modes.mode().key == "equilibrado");
         shoot(&mut menu, "p2-equilibrado");
-        // down to it from the big buttons, then a side at a time, and A goes around
-        for _ in 0..6 { if menu.focus != Do::Power { menu.key(Key::Down, ""); } }
-        assert_eq!(menu.focus, Do::Power);
-        menu.key(Key::Left, "");
+        menu.key(Key::L, "");
         assert_eq!(menu.modes.mode().key, "economico");
         shoot(&mut menu, "p3-economico");
-        menu.key(Key::Left, "");
-        assert_eq!((menu.modes.mode().key, menu.focus), ("economico", Do::Power));
-        for want in ["equilibrado", "maximo", "economico"] { menu.key(Key::A, ""); assert_eq!(menu.modes.mode().key, want); }
+        menu.key(Key::L, "");
+        assert_eq!(menu.modes.mode().key, "economico");
+        // the outline never gets there, the finger and L and R do
+        for from in menu.buttons() {
+            for key in [Key::Up, Key::Down, Key::Left, Key::Right] {
+                menu.focus = from.does;
+                if from.does != Do::Power { menu.key(key, ""); assert!(menu.focus != Do::Power); }
+            }
+        }
+        menu.focus = Do::Play;
         menu.tap((200, 698), "");
-        assert_eq!(menu.modes.mode().key, "equilibrado");
-        menu.key(Key::Up, "");
-        assert!(menu.focus != Do::Power);
+        assert_eq!((menu.modes.mode().key, menu.focus), ("equilibrado", Do::Play));
         menu.moved(true);
         assert!(menu.stale());
         shoot(&mut menu, "p4-base");
@@ -1823,7 +2501,7 @@ mod tests {
         menu.key(Key::X, now);
         assert!(menu.modal.is_some());
         menu.key(Key::A, now);
-        assert_eq!(menu.key(Key::A, now), Some(Outcome::Type("Seu nome, até 8 letras", String::new())));
+        assert_eq!(menu.key(Key::A, now), Some(Outcome::Type("Seu nome, até 8 letras", String::new(), 8)));
         menu.typed(None);
         assert!(menu.modal.is_none() && making(&menu).name.is_empty());
         menu.typed(Some("日本".into()));
@@ -1835,7 +2513,7 @@ mod tests {
         menu.key(Key::B, now);
         assert!(menu.modal.is_some());
         for key in [Key::A, Key::A] { menu.key(key, now); }
-        assert!(matches!(menu.key(Key::A, now), Some(Outcome::Type(_, _))));
+        assert!(matches!(menu.key(Key::A, now), Some(Outcome::Type(..))));
         menu.typed(Some("Aurora".into()));
         shoot(&mut menu, "m3-cidade");
         menu.key(Key::A, now);
@@ -1986,9 +2664,49 @@ mod tests {
         let Some(Outcome::Play(first)) = menu.key(Key::A, now) else { panic!() };
         assert_eq!(first.number, None);
         assert_eq!(menu.key(Key::Plus, now), Some(Outcome::Leave));
-        assert_eq!(menu.key(Key::Y, now), Some(Outcome::Look));
+        // none on the card yet
+        menu.key(Key::Y, now);
+        assert!(menu.rows() == 0 && menu.focus == Do::Close);
+        shoot(&mut menu, "1-mods-nenhum");
+        for key in [Key::Up, Key::Down, Key::Left, Key::Right] { menu.key(key, now); }
         menu.key(Key::B, now);
-        assert!(menu.modal.is_none() && menu.focus == Do::Play);
+        assert_eq!(menu.focus, Do::Mods);
+        for n in 1..=13 { std::fs::create_dir_all(root.join(format!("mods/zz{n:02}/romfs/a"))).unwrap(); }
+        // what's on top of the title, each w/ its switch, kept on the card at once
+        std::fs::create_dir_all(root.join("mods/Traducao/romfs/Script")).unwrap();
+        std::fs::write(root.join("mods/Traducao/mod.txt"), "nome=Um mod com um nome bem comprido, que nem cabe na linha toda\nautor=Quem quer que tenha feito isto\n").unwrap();
+        menu.key(Key::Y, now);
+        assert!(menu.focus == Do::Switch(0) && menu.rows() == 14);
+        shoot(&mut menu, "1-mods");
+        let on = |menu: &Launcher, n: usize| { let Page::Mods(list) = &menu.page else { panic!() }; list[n].on };
+        menu.key(Key::A, now);
+        assert!(!on(&menu, 0) && !Extras::new(&root).on("Traducao") && Extras::new(&root).folders().len() == 13);
+        for n in 1..=5 { menu.key(Key::Down, now); assert_eq!(menu.focus, Do::Switch(n)); }
+        menu.key(Key::A, now);
+        assert!(!on(&menu, 5) && !Extras::new(&root).on("zz05"));
+        shoot(&mut menu, "1-mods-desligados");
+        for _ in 0..8 { menu.key(Key::Down, now); }
+        while menu.scroll.0 != menu.scroll.1 { menu.stale(); }
+        assert_eq!(menu.focus, Do::Switch(13));
+        shoot(&mut menu, "1-mods-fim");
+        menu.key(Key::Down, now);
+        assert_eq!(menu.focus, Do::Close);
+        menu.key(Key::Left, now);
+        assert_eq!(menu.focus, Do::News);
+        menu.key(Key::Up, now);
+        assert_eq!(menu.focus, Do::Switch(13));
+        // by finger, and back on
+        menu.drag(5000);
+        menu.tap((600, 160), now);
+        assert!(on(&menu, 0) && Extras::new(&root).on("Traducao"));
+        assert_eq!(menu.key(Key::Y, now), Some(Outcome::Look));
+        menu.say("Você já tem a versão mais nova.");
+        menu.key(Key::B, now);
+        assert!(menu.modal.is_none() && matches!(menu.page, Page::Mods(_)));
+        menu.key(Key::B, now);
+        assert_eq!(menu.focus, Do::Mods);
+        menu.key(Key::B, now);
+        assert_eq!(menu.focus, Do::Play);
         // everything on the first page can be reached
         let mut seen = vec![menu.focus];
         for _ in 0..12 {
@@ -2000,7 +2718,16 @@ mod tests {
                 }
             }
         }
-        for button in menu.buttons() { assert!(seen.contains(&button.does), "{:?}", button.does) }
+        for button in menu.buttons() { assert!(seen.contains(&button.does) != (button.does == Do::Power), "{:?}", button.does) }
+        // left and right never leave the line but for the cards
+        for from in menu.buttons().into_iter().filter(|b| !matches!(b.does, Do::Power | Do::Pick(_) | Do::New)) {
+            for key in [Key::Left, Key::Right] {
+                menu.focus = from.does;
+                menu.walk(key);
+                let to = menu.buttons().into_iter().find(|b| b.does == menu.focus).unwrap();
+                assert!(to.rect[1] == from.rect[1] || key == Key::Left && matches!(to.does, Do::Pick(_)), "{:?} {:?}", from.does, to.does);
+            }
+        }
         menu.focus = Do::Pick(0);
         shoot(&mut menu, "2-foco-no-perfil");
         // the looks by whole rows
@@ -2148,6 +2875,217 @@ mod tests {
         menu.focus = Do::Remove;
         for key in [Key::A, Key::Right, Key::A, Key::A] { menu.key(key, now); }
         assert_eq!((menu.profiles.len(), menu.picked), (2, 0));
+        // what's on the player, w/ the title's own items
+        let bag_there = |menu: &Launcher| menu.buttons().iter().any(|button| button.does == Do::Bag);
+        assert!(!bag_there(&menu));
+        for _ in 0..3 { for key in [Key::L, Key::R, Key::Down] { menu.key(key, now); } }
+        assert!(!bag_there(&menu) && matches!(menu.page, Page::Home));
+        // which keys they are is told from outside: there and back again
+        if let Ok(keys) = std::env::var("KEYS") {
+            const KEYS: [Key; 13] = [Key::Up, Key::Down, Key::Left, Key::Right, Key::A, Key::B, Key::X, Key::Y, Key::L, Key::R, Key::ZL, Key::ZR, Key::Plus];
+            for there in [true, false] {
+                for key in keys.split(' ') { menu.key(KEYS.into_iter().find(|one| format!("{one:?}") == key).unwrap(), now); }
+                assert_eq!((bag_there(&menu), menu.focus), (there, if there { Do::Bag } else { Do::Play }));
+            }
+            println!("a sequencia abre e fecha");
+        }
+        menu.open = true;
+        if let Ok(update) = std::env::var("UPDATE") {
+            menu.focus = Do::Bag;
+            menu.key(Key::A, now);
+            assert!(menu.modal.is_some() && matches!(menu.page, Page::Home));
+            menu.key(Key::A, now);
+            let _ = std::fs::hard_link(&update, root.join("update.cia")).or_else(|_| std::fs::copy(&update, root.join("update.cia")).map(|_| ()));
+            let start = std::time::Instant::now();
+            menu.key(Key::A, now);
+            println!("itens abertos em {:?}", start.elapsed());
+            let bag = |menu: &Launcher| match &menu.page { Page::Bag(packing) => packing.bag.clone(), _ => panic!() };
+            let own = bag(&menu);
+            assert_eq!(menu.focus, Do::Slot(0));
+            menu.key(Key::A, now);
+            shoot(&mut menu, "i-itens");
+            // the groups to choose from: there and back leaves it as it was, one picked is the list
+            menu.key(Key::Right, now);
+            for key in [Key::Plus, Key::B] { menu.key(key, now); }
+            assert_eq!(menu.focus, Do::Thing(1));
+            let group = |menu: &Launcher| { let Page::Bag(packing) = &menu.page else { panic!() }; packing.choosing.as_ref().unwrap().group };
+            let was = group(&menu);
+            menu.key(Key::Plus, now);
+            shoot(&mut menu, "i-itens-filtro");
+            menu.focus = Do::Kind(13);
+            menu.key(Key::A, now);
+            assert_eq!((group(&menu), menu.focus), (12, Do::Thing(0)));
+            for key in [Key::Plus, Key::Down, Key::Down, Key::Down, Key::Down] { menu.key(key, now); }
+            assert_eq!(menu.focus, Do::Back);
+            menu.key(Key::Up, now);
+            assert_eq!(menu.focus, Do::Kind(20));
+            menu.focus = Do::Kind(was + 1);
+            menu.key(Key::A, now);
+            assert_eq!(group(&menu), was);
+            for key in [Key::ZR, Key::ZR, Key::Down, Key::Right] { menu.key(key, now); }
+            assert_eq!(menu.focus, Do::Thing(PER_PAGE * 2 + ACROSS + 1));
+            shoot(&mut menu, "j-itens-pagina");
+            for _ in 0..11 { menu.key(Key::R, now); }
+            shoot(&mut menu, "k-itens-conchas");
+            assert!(matches!(menu.key(Key::Y, now), Some(Outcome::Type(_, _, 20))));
+            menu.typed(Some("xyzxyz".into()));
+            assert_eq!(menu.focus, Do::Find);
+            shoot(&mut menu, "l-busca-vazia");
+            menu.typed(Some("orange".into()));
+            shoot(&mut menu, "m-busca");
+            menu.typed(Some("sand dollar".into()));
+            menu.key(Key::A, now);
+            assert_eq!((bag(&menu).slots[0], menu.focus), (0x2094, Do::Slot(0)));
+            for _ in 0..30 { menu.key(Key::R, now); }
+            assert_eq!(bag(&menu).slots[0], 0x13_2094);
+            menu.key(Key::L, now);
+            // fruit goes to its basket, fish are ten at the most
+            for (slot, name, many) in [(1, "perfect orange", 0x13_2026), (2, "carp", 0x9_0000), (3, "golden axe", 0x334F)] {
+                menu.focus = Do::Slot(slot);
+                menu.key(Key::A, now);
+                menu.key(Key::Y, now);
+                menu.typed(Some(name.into()));
+                menu.key(Key::A, now);
+                for _ in 0..30 { menu.key(Key::R, now); }
+                let item = bag(&menu).slots[slot];
+                assert!(item == many || slot == 2 && item & 0xFFFF_0000 == many, "{name}: {item:x}");
+            }
+            // the belt: any tool in any place, and a second one in the pockets says so
+            menu.focus = Do::Slot(SLOTS);
+            menu.key(Key::A, now);
+            let Page::Bag(packing) = &menu.page else { panic!() };
+            let list = packing.choosing.as_ref().unwrap().list.clone();
+            println!("cinto: {} ferramentas {list:x?}", list.len());
+            assert!((0x334C..0x3364).all(|one| list.contains(&one) == (one % 4 != 0)) && list.contains(&0x3365) && list.contains(&0x3366));
+            assert!(tool(list[17].into()).is_some() && list.iter().collect::<std::collections::BTreeSet<_>>().len() == list.len());
+            shoot(&mut menu, "n-cinto-lista");
+            // by name and by group there too
+            assert!(matches!(menu.key(Key::Y, now), Some(Outcome::Type(_, _, 20))));
+            menu.typed(Some("hammer".into()));
+            let found = |menu: &Launcher| { let Page::Bag(packing) = &menu.page else { panic!() }; packing.choosing.as_ref().unwrap().list.clone() };
+            assert_eq!(found(&menu), [0x3365]);
+            menu.typed(Some("a".into()));
+            let some = found(&menu).len();
+            menu.key(Key::Plus, now);
+            shoot(&mut menu, "n-cinto-filtro");
+            assert_eq!(menu.focus, Do::Kind(0));
+            for key in [Key::Right, Key::A] { menu.key(key, now); }
+            assert!((1..some).contains(&found(&menu).len()) && found(&menu).iter().all(|&one| tool(one.into()).is_some() || belongs(one.into())));
+            shoot(&mut menu, "n-cinto-busca");
+            menu.key(Key::R, now);
+            assert_eq!(found(&menu), list);
+            menu.key(Key::R, now);
+            assert!(found(&menu).len() < list.len());
+            menu.key(Key::L, now);
+            menu.focus = Do::Thing(list.iter().position(|&one| one == 0x3365).unwrap());
+            shoot(&mut menu, "n-cinto-lista2");
+            menu.key(Key::A, now);
+            assert_eq!((bag(&menu).belt[0], menu.focus), (0x3365, Do::Slot(SLOTS)));
+            // an axe where rods were, and what's in hand changed and put away
+            menu.focus = Do::Slot(SLOTS + 2);
+            menu.key(Key::A, now);
+            menu.focus = Do::Thing(list.iter().position(|&one| one == 0x334F).unwrap());
+            menu.key(Key::A, now);
+            assert_eq!(bag(&menu).belt[2], 0x334F);
+            menu.focus = Do::Slot(SLOTS + BELT);
+            menu.key(Key::A, now);
+            menu.focus = Do::Thing(list.iter().position(|&one| one == 0x3357).unwrap());
+            menu.key(Key::A, now);
+            assert_eq!(bag(&menu).hand, 0x3357);
+            shoot(&mut menu, "n-cinto-mao");
+            menu.key(Key::Y, now);
+            assert_eq!((bag(&menu).hand, menu.modal.is_some()), (EMPTY, false));
+            shoot(&mut menu, "n-cinto-vazia");
+            menu.focus = Do::Slot(3);
+            for key in [Key::A, Key::A] { menu.key(key, now); }
+            assert!(menu.modal.is_some() && bag(&menu).slots[3] == 0x334F);
+            shoot(&mut menu, "n-cinto-aviso");
+            menu.key(Key::A, now);
+            menu.focus = Do::Slot(SLOTS + 1);
+            for key in [Key::A, Key::A, Key::Y] { menu.key(key, now); }
+            assert_eq!(bag(&menu).belt[1], EMPTY);
+            // what's lent, and a full closet's, stay
+            let Page::Bag(packing) = &mut menu.page else { panic!() };
+            let was = packing.bag.clone();
+            (packing.bag.hand, packing.bag.belt[2], packing.bag.belt[3], packing.bag.belt[4]) = (0x3358, EMPTY, 0x2500, 0x335F);
+            shoot(&mut menu, "n-cinto");
+            for n in [BELT, 3] {
+                menu.focus = Do::Slot(SLOTS + n);
+                for key in [Key::A, Key::Y] { menu.key(key, now); assert!(menu.modal.is_some()); menu.key(Key::A, now); }
+            }
+            let Page::Bag(packing) = &mut menu.page else { panic!() };
+            assert_eq!((packing.bag.belt[3], packing.bag.hand), (0x2500, 0x3358));
+            packing.bag = was;
+            // by finger
+            let rect = Launcher::slot_rect(1);
+            menu.tap((rect[0] + 464, rect[1] + 20), now);
+            assert_eq!((bag(&menu).slots[1], menu.focus), (0x12_2026, Do::Slot(1)));
+            // the bells
+            menu.focus = Do::Bells(false);
+            assert!(matches!(menu.key(Key::A, now), Some(Outcome::Type(_, _, 9))));
+            menu.typed(Some("150.000".into()));
+            assert!(menu.modal.is_some() && bag(&menu).wallet == 99_999);
+            menu.key(Key::A, now);
+            menu.focus = Do::Bells(true);
+            menu.typed(Some("1234567".into()));
+            shoot(&mut menu, "n-bolsa");
+            // left and right stay on their own line
+            for (from, key, to) in [(SLOTS + 1, Key::Left, SLOTS), (SLOTS + 1, Key::Right, SLOTS + 2), (SLOTS, Key::Left, SLOTS), (SLOTS + BELT, Key::Left, SLOTS + BELT - 1), (SLOTS + BELT, Key::Right, SLOTS + BELT), (1, Key::Left, 0), (15, Key::Left, 14), (14, Key::Right, 15), (14, Key::Left, 14)] {
+                menu.focus = Do::Slot(from);
+                menu.key(key, now);
+                assert_eq!(menu.focus, Do::Slot(to), "{from}");
+            }
+            for (from, key, to) in [(Do::Bells(true), Key::Left, Do::Bells(false)), (Do::Bells(false), Key::Right, Do::Bells(true)), (Do::Save, Key::Left, Do::Undress), (Do::Undress, Key::Left, Do::Undress)] {
+                menu.focus = from;
+                menu.key(key, now);
+                assert_eq!(menu.focus, to);
+            }
+            // everything on the page can be reached
+            let mut seen = vec![menu.focus];
+            for _ in 0..24 { for key in [Key::Up, Key::Down, Key::Left, Key::Right] { for from in seen.clone() {
+                menu.focus = from;
+                menu.walk(key);
+                if !seen.contains(&menu.focus) { seen.push(menu.focus) }
+            } } }
+            for button in menu.buttons().iter().filter(|button| !matches!(button.does, Do::Count(..))) { assert!(seen.contains(&button.does), "{:?}", button.does) }
+            // out w/o saving asks, no stays
+            menu.key(Key::B, now);
+            shoot(&mut menu, "o-bolsa-sair");
+            menu.key(Key::A, now);
+            menu.focus = Do::Slot(3);
+            menu.key(Key::Y, now);
+            assert_eq!(bag(&menu).slots[3], EMPTY);
+            // an empty place's list opens where the last one was picked, page and all
+            let picked = |menu: &Launcher| match (&menu.page, menu.focus) {
+                (Page::Bag(packing), Do::Thing(n)) => packing.choosing.as_ref().map(|choosing| (choosing.list[n], choosing.list.len(), n)),
+                _ => None,
+            };
+            menu.key(Key::A, now);
+            assert_eq!(picked(&menu).unwrap().0, 0x334F);
+            menu.key(Key::L, now);
+            menu.key(Key::L, now);
+            menu.key(Key::ZR, now);
+            let there = picked(&menu);
+            menu.key(Key::A, now);
+            menu.key(Key::Y, now);
+            menu.key(Key::A, now);
+            assert!(picked(&menu) == there && menu.leaf() == 1, "{there:?}");
+            menu.key(Key::B, now);
+            assert_eq!((bag(&menu).slots[3], menu.focus), (EMPTY, Do::Slot(3)));
+            let wanted = bag(&menu);
+            menu.key(Key::X, now);
+            shoot(&mut menu, "p-bolsa-salva");
+            menu.key(Key::A, now);
+            menu.focus = Do::Bag;
+            menu.key(Key::A, now);
+            assert!(bag(&menu) == wanted && wanted != own);
+            menu.key(Key::B, now);
+            assert!(matches!(menu.page, Page::Home) && menu.focus == Do::Bag);
+            let newest = menu.shelf.backups().into_iter().find(|backup| backup.name.contains("antes-dos-itens")).unwrap();
+            assert_eq!(told(&newest.name).1, "Perfil 1, antes de mudar itens e Bells");
+            menu.shelf.restore(&menu.profiles[0].clone(), &newest, now).unwrap();
+            assert_eq!(menu.shelf.bag(&menu.profiles[0].clone(), 0).unwrap(), own);
+        }
         // a broken save isn't played over
         std::fs::write(dir.join("garden_plus.dat"), b"x").unwrap();
         menu.home(Do::Play);

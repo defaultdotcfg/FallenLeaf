@@ -267,11 +267,16 @@ impl Canvas {
         self.clip = (0, HEIGHT);
         self.fill(page, 0, 0x3A2A1E, 255);
         self.text(&text, page[2] / 2, HIGH / 2, SIZE, 0xFFF9E8, Side::Middle);
-        let (rect, wide) = (self.spot(page), self.on(WIDTH));
+        self.cut(page, HIGH / 2, OPAQUE)
+    }
+
+    /// that much of the page's upper left as a picture of its own, w/ round corners. Its colours are multiplied by the alpha
+    pub fn cut(&self, page: Rect, radius: i32, opaque: u32) -> (Vec<u8>, i32, i32) {
+        let (rect, wide, radius) = (self.spot(page), self.on(WIDTH), self.on(radius));
         let mut out = Vec::with_capacity((rect[2] * rect[3] * 4) as usize);
         for y in 0..rect[3] {
             for x in 0..rect[2] {
-                let cover = Self::corner(rect, rect[3] / 2, x, y) * OPAQUE / 255;
+                let cover = Self::corner(rect, radius, x, y) * opaque / 255;
                 let at = ((y * wide + x) * 4) as usize;
                 out.extend(self.pixels[at..at + 3].iter().map(|&c| (c as u32 * cover / 255) as u8));
                 out.push(cover as u8);
@@ -333,6 +338,36 @@ impl Canvas {
                 if sum[3] > 0 {
                     let colour = (0..3).fold(0, |all, i| all << 8 | sum[i] / sum[3]);
                     self.blend(x + across, y + down, colour, sum[3] / (FINE * FINE) as u32);
+                }
+            }
+        }
+    }
+
+    /// a square RGBA picture that has nothing in places, as large as the box
+    pub fn cutout(&mut self, pixels: &[u8], side: i32, rect: Rect) {
+        let [left, top, width, height] = self.spot(rect);
+        if side < 1 || width < 1 || height < 1 || pixels.len() < (side * side * 4) as usize {
+            return;
+        }
+        let place = |i: i32, size: i32| {
+            let at = ((i * 2 + 1) * side * 128 / size - 128).clamp(0, (side - 1) * 256);
+            (at >> 8, ((at >> 8) + 1).min(side - 1), (at & 255) as u32)
+        };
+        for y in 0..height {
+            let (y0, y1, fy) = place(y, height);
+            for x in 0..width {
+                let (x0, x1, fx) = place(x, width);
+                let mut sum = [0u32; 4];
+                for (x, y, share) in [(x0, y0, (256 - fx) * (256 - fy)), (x1, y0, fx * (256 - fy)), (x0, y1, (256 - fx) * fy), (x1, y1, fx * fy)] {
+                    let pixel = &pixels[((y * side + x) * 4) as usize..][..4];
+                    // what can't be seen has no say in the colour
+                    let seen = (share >> 8) * pixel[3] as u32;
+                    (0..3).for_each(|i| sum[i] += seen * pixel[i] as u32 >> 8);
+                    sum[3] += seen;
+                }
+                if sum[3] > 255 {
+                    let colour = (0..3).fold(0, |all, i| all << 8 | (sum[i] / (sum[3] >> 8)).min(255));
+                    self.blend(left + x, top + y, colour, sum[3] >> 8);
                 }
             }
         }

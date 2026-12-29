@@ -79,7 +79,7 @@ static void look(void *none){
   while (R_FAILED(waitSingle(waiterForUEvent(&leave), 1000000000ull))){
     u32 now = atomic_load(&beat);
     if (now != last){ if (told) say("voltou depois de %d s\n", still); last = now; still = told = 0; continue; }
-    if (++still == 12 && now && !told){ told = 1; say("PARADO ha 12 s, quadro %u\n", now); everyone(looker.handle); say("fim\n"); }
+    if (++still == 4 && now && !told){ told = 1; say("PARADO ha 4 s, quadro %u\n", now); everyone(looker.handle); say("fim\n"); }
   }
 }
 void nx_black_begin(void){

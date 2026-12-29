@@ -10,7 +10,7 @@ export CC_aarch64_switch_horizon=aarch64-none-elf-gcc AR_aarch64_switch_horizon=
 # every source there is, new ones too, and none that's gone. What didn't change keeps its date
 mkdir -p $F/app/src; cd $F/app; as() { cmp -s "$1" "$2" || { echo "muda ${2##*/}"; cp "$1" "$2"; }; }
 for f in "$A"/*.rs "$A"/pieces.txt; do n=${f##*/}; [ $n = build.rs ] || as "$f" src/$n; done; for f in src/*.rs; do [ -f "$A/${f##*/}" ] || rm "$f"; done
-as "$A/build.rs" build.rs; sed 's/^\[dependencies\]/[features]\ngiven = []\n\n[dependencies]/' "$A/Cargo.toml" > $F/toml; as $F/toml Cargo.toml; rm $F/toml; [ ! -f "$A/Cargo.lock" ] || as "$A/Cargo.lock" Cargo.lock
+as "$A/build.rs" build.rs; if grep -q '^given = ' "$A/Cargo.toml"; then cp "$A/Cargo.toml" $F/toml; else sed 's/^\[dependencies\]/[features]\ngiven = []\n\n[dependencies]/' "$A/Cargo.toml" > $F/toml; fi; as $F/toml Cargo.toml; rm $F/toml; [ ! -f "$A/Cargo.lock" ] || as "$A/Cargo.lock" Cargo.lock
 for n in shim gpumem cores black codes; do rm -f /work/$n.o; aarch64-none-elf-gcc $ARCH -O2 -D__SWITCH__ -I$DEVKITPRO/libnx/include -I$DEVKITPRO/portlibs/switch/include -DDRIVER="\"$(sha256sum $DEVKITPRO/portlibs/switch/lib/libEGL.a | cut -c1-8)\"" -c "$A/$n.c" -o /work/$n.o; done
 # the link always fails, for what each person's copy gives isn't there yet. Any other error is a real one
 CARGO_TARGET_AARCH64_SWITCH_HORIZON_LINKER=$F/cap.sh cargo +nightly build --release --features given -Z build-std=std,panic_abort -Z json-target-spec --target /work/t/aarch64-switch-horizon.json > $F/log 2>&1 || true

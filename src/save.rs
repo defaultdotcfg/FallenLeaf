@@ -2,6 +2,8 @@
 //! it's a man or a woman are ever written, what they wear as long as it's a piece everybody starts
 //! with, and the sums over them made again
 
+use crate::pockets::{belongs, read_number, write_number, Belt, Pockets, BELT, EMPTY, HAND, SLOTS, WALLET_MOST};
+
 /// Welcome amiibo's garden_plus.dat
 pub const SIZE: usize = 0x89B00;
 pub const FILE: &str = "garden_plus.dat";
@@ -89,6 +91,23 @@ pub struct Resident {
     pub bells: u32,
     /// how long it was played, in seconds
     pub played: u32,
+}
+
+/// where the pockets are, and a byte for each that says the title keeps hold of what's there
+const POCKETS: usize = 0x6BD0;
+const HELD: usize = 0x6C10;
+pub const BANK_MOST: u32 = 999_999_999;
+
+/// what a resident has on them, and their bells
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bag {
+    pub slots: Pockets,
+    pub held: [bool; SLOTS],
+    /// the tools left and right take, in the closet's last places, and what's in hand
+    pub belt: Belt,
+    pub hand: u32,
+    pub wallet: u32,
+    pub bank: u32,
 }
 
 pub struct Save(Vec<u8>);
@@ -192,6 +211,53 @@ impl Save {
         Ok(())
     }
 
+    fn number(&self, at: usize) -> Option<u32> {
+        read_number(self.0[at..at + 8].try_into().unwrap())
+    }
+
+    /// nothing if one of its numbers isn't as it should be
+    pub fn bag(&self, index: usize) -> Option<Bag> {
+        let at = FIRST + EACH * index;
+        let word = |at: usize| u32::from_le_bytes(self.0[at..at + 4].try_into().unwrap());
+        Some(Bag {
+            slots: std::array::from_fn(|n| word(at + POCKETS + n * 4)),
+            belt: std::array::from_fn(|n| word(at + BELT as usize + n * 4)),
+            hand: word(at + HAND as usize),
+            held: std::array::from_fn(|n| self.0[at + HELD + n] != 0),
+            wallet: self.number(at + WALLET)?,
+            bank: self.number(at + BANK)?,
+        })
+    }
+
+    /// other things in the pockets, other bells
+    pub fn pack(&mut self, index: usize, bag: &Bag) -> Result<(), String> {
+        let now = (index < RESIDENTS).then(|| self.bag(index)).flatten().ok_or("os Bells deste save não conferem")?;
+        if bag.wallet > WALLET_MOST || bag.bank > BANK_MOST || (0..SLOTS).any(|n| now.held[n] && bag.slots[n] != now.slots[n]) {
+            return Err("bolsa fora do que o jogo aceita".into());
+        }
+        // only tools for tools
+        let ours = |item: u32| item == EMPTY || belongs(item);
+        if bag.belt.iter().chain([&bag.hand]).zip(now.belt.iter().chain([&now.hand])).any(|(&to, &from)| to != from && !(ours(to) && ours(from))) {
+            return Err("bolsa fora do que o jogo aceita".into());
+        }
+        let at = FIRST + EACH * index;
+        self.0[at + HAND as usize..][..4].copy_from_slice(&bag.hand.to_le_bytes());
+        for (n, item) in bag.belt.iter().enumerate() {
+            self.0[at + BELT as usize + n * 4..][..4].copy_from_slice(&item.to_le_bytes());
+        }
+        for (n, item) in bag.slots.iter().enumerate() {
+            self.0[at + POCKETS + n * 4..][..4].copy_from_slice(&item.to_le_bytes());
+        }
+        for (place, before, value) in [(at + WALLET, now.wallet, bag.wallet), (at + BANK, now.bank, bag.bank)] {
+            if before != value {
+                let mixed = write_number(value, self.0[place..place + 8].try_into().unwrap());
+                self.0[place..place + 8].copy_from_slice(&mixed);
+            }
+        }
+        seal(&mut self.0);
+        Ok(())
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.0
     }
@@ -204,6 +270,39 @@ mod tests {
     #[test]
     fn the_sum_is_crc32c() {
         assert_eq!(sum(b"123456789"), 0xE306_9283);
+    }
+
+    #[test]
+    fn only_the_bag_and_its_sums_change() {
+        let Ok(path) = std::env::var("SAVE") else { return };
+        let was = std::fs::read(path).unwrap();
+        let mut save = Save::read(was.clone()).unwrap();
+        let own = save.bag(0).unwrap();
+        println!("{own:x?}");
+        let mut other = own.clone();
+        (other.slots[15], other.wallet, other.bank) = (0x9_2094, 99_999, 123_456_789);
+        save.pack(0, &other).unwrap();
+        assert_eq!(Save::read(save.bytes().to_vec()).unwrap().bag(0), Some(other.clone()));
+        let at = FIRST + PART + 4;
+        let places = [at..at + 4, FIRST + POCKETS + 60..FIRST + POCKETS + 64, FIRST + WALLET..FIRST + WALLET + 8, FIRST + BANK..FIRST + BANK + 8];
+        assert!((0..SIZE).filter(|&i| save.bytes()[i] != was[i]).all(|i| places.iter().any(|place| place.contains(&i))));
+        other.belt[3] = 0x2500;
+        assert!(save.pack(0, &other).is_err());
+        (other.belt[3], other.belt[0], other.hand) = (0x334D, 0x3365, 0x3358);
+        assert!(save.pack(0, &other).is_err());
+        other.hand = if own.hand == EMPTY { 0x3357 } else { EMPTY };
+        save.pack(0, &other).unwrap();
+        assert_eq!(Save::read(save.bytes().to_vec()).unwrap().bag(0), Some(other.clone()));
+        other.wallet += 1;
+        assert!(save.pack(0, &other).is_err());
+        save.pack(0, &own).unwrap();
+        assert_eq!(save.bytes(), was);
+        // what the title keeps hold of isn't changed
+        save.0[FIRST + HELD + 3] = 4;
+        let mut held = save.bag(0).unwrap();
+        assert!(held.held[3]);
+        held.slots[3] = 0x2001;
+        assert!(save.pack(0, &held).is_err());
     }
 
     #[test]

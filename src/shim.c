@@ -22,6 +22,12 @@ void nx_mark(const char *what);
 /* the console's own time, for a file's name */
 #include <time.h>
 void nx_stamp(char *out, size_t size){ time_t now = time(NULL); struct tm t; localtime_r(&now, &t); strftime(out, size, "%Y-%m-%d_%H-%M-%S", &t); }
+/* the console's local time in seconds as it is right now, 0 when it can't be had: time() goes on from what it was at the start */
+long long nx_clock(void){
+  u64 now; TimeCalendarTime t; TimeCalendarAdditionalInfo more;
+  if (R_FAILED(timeGetCurrentTime(TimeType_Default, &now)) || R_FAILED(timeToCalendarTimeWithMyRule(now, &t, &more))) return 0;
+  return (long long)now + more.offset;
+}
 void nx_begin(void){ consoleInit(NULL); padConfigureInput(1, HidNpadStyleSet_NpadStandard); padInitializeDefault(&pad); hidInitializeTouchScreen(); }
 void nx_show(void){ if (picture) return; fflush(stdout); consoleUpdate(NULL); }
 /* 1 while the system isn't closing the program, reads the controls */
@@ -376,17 +382,56 @@ void nx_sound_play(const s16 *samples, u32 frames){
 }
 void nx_sound_close(void){ audoutStopAudioOut(); audoutExit(); }
 
+/* a headset's mic: four buffers going round, 21 ms in each */
+enum { MICS = 4, MIC_BYTES = 0x1000 };
+static AudioInBuffer mics[MICS];
+static u8 mic_memory[MICS][MIC_BYTES] __attribute__((aligned(0x1000)));
+u32 nx_mic_open(char *name, u32 room){
+  static char names[4][0x100];
+  svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 1u << 1);
+  svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+  Result rc = audinInitialize();
+  if (R_FAILED(rc)) return rc;
+  u32 count = 0;
+  memset(names, 0, sizeof names);
+  if (R_SUCCEEDED(audinListAudioIns(names[0], 4, &count))) {
+    u32 at = 0;
+    for (u32 i = 0; i < count && i < 4 && at < room; i++) at += snprintf(name + at, room - at, i ? ", %.60s" : "%.60s", names[i]);
+  }
+  if (R_FAILED(rc = audinStartAudioIn())) { audinExit(); return rc; }
+  for (int i = 0; i < MICS; i++) {
+    mics[i] = (AudioInBuffer){ .buffer = mic_memory[i], .buffer_size = MIC_BYTES, .data_size = MIC_BYTES };
+    if (R_FAILED(rc = audinAppendAudioInBuffer(&mics[i]))) { audinStopAudioIn(); audinExit(); return rc; }
+  }
+  return 0;
+}
+u32 nx_mic_hear(s16 *pairs){
+  AudioInBuffer *full = NULL;
+  u32 count = 0;
+  if (R_FAILED(audinWaitCaptureFinish(&full, &count, 200000000ull)) || !count || !full) { svcSleepThread(5000000); return 0; }
+  u32 size = full->data_size < MIC_BYTES ? full->data_size : MIC_BYTES;
+  armDCacheFlush(full->buffer, MIC_BYTES);
+  memcpy(pairs, full->buffer, size);
+  full->data_size = MIC_BYTES;
+  audinAppendAudioInBuffer(full);
+  return size / 4;
+}
+void nx_mic_close(void){ audinStopAudioIn(); audinExit(); }
+
 /* 1 on the dock */
 int nx_docked(void){ return appletGetOperationMode() == AppletOperationMode_Console; }
 int nx_gl_swap_there(void *surface);
 void nx_gl_swap(void){ if (!nx_gl_swap_there(surf)) eglSwapBuffers(dpy, surf); }
 
 /* breadcrumbs: how far start-up got, readable on the card after a crash */
+u64 nx_since_boot(void){ return armTicksToNs(armGetSystemTick()) / 1000000; }
 void nx_mark(const char *what){
   FILE *f = fopen("sdmc:/switch/acnl/boot.txt", "a");
   if (f) { fprintf(f, "%s\n", what); fclose(f); }
 }
-void userAppInit(void){ remove("sdmc:/switch/acnl/boot.txt"); nx_mark("1 libnx iniciada"); nx_black_begin(); }
+void userAppInit(void){ remove("sdmc:/switch/acnl/boot.txt"); nx_mark("1 libnx iniciada"); nx_black_begin();
+  /* an emulator never hands back what its video driver was lent: held open, it's never waited for */
+  if (!access("sdmc:/switch/acnl/emulador.txt", F_OK)) nvInitialize(); }
 void userAppExit(void){ nx_black_end(); }
 /* on a crash, write where it happened as offsets into this program */
 extern char _start[];

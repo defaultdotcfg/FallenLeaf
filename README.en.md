@@ -38,8 +38,11 @@
   - [Installing on the Switch](#installing-on-the-switch)
 - [Performance](#performance)
 - [Controls](#controls)
+- [Mods](#mods)
+- [Translation status](#translation-status)
 - [What's still missing](#whats-still-missing)
 - [Common problems](#common-problems)
+- [Support the project](#support-the-project)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
 
@@ -49,7 +52,8 @@
 
 - **1080p image when docked**, with the scene drawn at 4x the original resolution, and 720p in handheld mode.
 - **Three handheld profiles**, from the most power-efficient to the best-looking.
-- **Three town cameras:** the original, the classic GameCube one and a free 360° camera.
+- **Four town cameras:** the original, the classic GameCube one, a free 360° camera and first person, which also works in houses, shops, at the campsite and on the shopping street.
+- **Tool belt**, apart from the pockets, and identical items stacked in one slot.
 - **Integrated second screen:** minimap, full-screen map, inventory and answers, all by button or touch.
 - **Switch keyboard** for names and chat.
 - **Profiles and backups:** several towns on the same SD card, with a copy of the save made before each change.
@@ -215,15 +219,13 @@ The game runs at its original speed, without overclocking the processor.
 |---|---|---|---|
 | Docked | 4x at 1080p | System default speed (768 MHz) | **59.7** |
 | Docked | 3x | System default speed (768 MHz) | **60** |
-| Handheld: Power saver | 2x | 307 MHz | **57.8**¹ |
+| Handheld: Power saver | 2x | 307 MHz | **59.8** (worst stretch: 51.8) |
 | Handheld: Balanced | 3x | 384 MHz | **57.4** |
-| Handheld: Maximum | 3x | 460 MHz | **59.8** (worst stretch: 51.6) |
+| Handheld: Maximum | 3x | 460 MHz | **59.6** (worst stretch: 52.0) |
 
 The tests were done on a **Nintendo Switch V2 (HAC-001(-01))**. I can't say how it performs on the V1 model.
 
-¹ Measured only during the game's opening, for about 25 seconds. The other profiles have longer measurements.
-
-The game is capped at 60 fps. Power saver and Balanced were measured on v0.1; the others, on earlier test versions.
+The game is capped at 60 fps. Power saver was measured over 20 minutes of play on v0.3.10, and Maximum over four sessions of 8 to 13 minutes on v0.3.7, leaving out the first minute. Balanced comes from v0.1, and the docked modes from earlier test versions.
 
 To change the profile, use L/R in the launcher. While playing, hold down the left stick and press the D-pad.
 
@@ -240,8 +242,14 @@ The main buttons work as on the 3DS. The port's shortcuts are:
 | − | Chat, with the Switch keyboard |
 | Right stick click | Turns the minimap on and off |
 | Right stick held down for 1 second | Full-screen map |
+| D-pad ← / → | Switches the tool on the belt |
 | D-pad ↑ (hold, in town) | Changes the camera |
-| Right stick, with the free camera | Rotates the camera |
+| D-pad ↑ (at the campsite and on the shopping street) | Goes through original, free and first person |
+| D-pad ↑ (in houses and shops) | Turns first person on and off |
+| Right stick, inside houses or with any camera but the original | Turns or tilts the camera |
+| Y, in the inventory | Picks up and lets go of an item |
+| ZL, with the map on screen | Opens the legend, turns its page and closes it |
+| X, in the campsite van | Opens the list of furniture to order |
 | L + R | Takes a photo |
 | Left stick held down + D-pad | Changes the profile in handheld mode, or 3x/4x when docked |
 | Left stick held down + L / R | Saves the state / goes back to it |
@@ -249,6 +257,65 @@ The main buttons work as on the 3DS. The port's shortcuts are:
 
 > [!CAUTION]
 > Returning to the launcher discards anything not saved **in the game**. Save first.
+
+---
+
+## Mods
+
+FallenLeaf takes mods that replace the game's files, in the same `romfs` and `romfs_ext` folders used by Luma3DS and Citra. It does not come with any mod.
+
+### Installing
+
+1. On the SD card, open `switch/acnl/mods`. If the folder does not exist, create it.
+2. Copy the mod into a folder of its own, with any name:
+
+```
+switch/acnl/mods/
+└── ModName/
+    ├── mod.txt      (optional)
+    ├── romfs/       (files that replace the game's)
+    └── romfs_ext/   (.ips or .bps patches)
+```
+
+3. In the launcher, press **Y** to open the **Mods** tab. New mods start turned on; **A** turns them on and off.
+
+If the mod was made for Luma3DS, copy the `romfs` folder from inside `luma/titles/<title ID>`.
+
+- **The path has to be the same as in the game.** A file that is in `Layout/Title` in the game goes in `romfs/Layout/Title`.
+- **Mods that change the game's code do not work** (`code.ips`, `code.bps` or `code.bin`).
+- **Save states** only load with the same mods turned on. The game's normal save does not have this limit.
+- Folders whose names start with `fallenleaf-` belong to the port itself. Do not delete them.
+
+### Creating
+
+To create the patches, one option is [Floating IPS (Flips)](https://github.com/Alcaro/Flips), which makes `.ips` and `.bps` files with only the differences. The patch is named after the original file plus the extension: for `example.arc`, use `example.arc.bps`, in the same path inside `romfs_ext`.
+
+`mod.txt` gives the name shown in the launcher:
+
+```
+name=Mod name
+description=What it changes
+author=Who made it
+```
+
+> [!NOTE]
+> Prefer sharing patches. Whole files in the `romfs` folder may contain content from the game.
+
+---
+
+## Translation status
+
+The game's **Brazilian Portuguese** translation is a separate, optional mod. It **doesn't come with FallenLeaf**.
+
+| Part | Status |
+|---|---|
+| Menus, items and system messages | Translated |
+| Special characters (Isabelle, Tom Nook and others) | Translated |
+| Villagers | Still in English |
+| Letters | Still in English |
+| Bulletin board, Puzzle League and part of the island | Still in English |
+
+FallenLeaf doesn't offer it for download. Anyone who makes a translation can install it like any other [mod](#mods).
 
 ---
 
@@ -284,6 +351,14 @@ Profile 1 is in `/switch/acnl/user/`, the others in `/switch/acnl/perfis/` and t
 
 **I want to report a bug.**
 Open an issue describing what you were doing and attach `/switch/acnl/log.txt`. If you have already opened FallenLeaf again since the error, attach `log_anterior.txt` instead.
+
+---
+
+## Support the project
+
+FallenLeaf is free and will stay that way. If you'd like to help its development:
+
+<a href="https://ko-fi.com/F5F12BF674"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
 
 ---
 

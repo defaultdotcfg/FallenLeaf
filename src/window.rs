@@ -1,5 +1,5 @@
 //! what's on the window: the title's two screens and what's cut out of the second one
-use crate::{board, overlay};
+use crate::{belt, board, overlay};
 use glow::HasContext;
 use zakuro_common::Screen;
 
@@ -225,6 +225,10 @@ pub struct Window {
     hone: Option<Hone>,
     /// something said for a while over all else, low in the middle: its texture and size
     notice: std::cell::Cell<Option<(glow::Texture, i32, i32)>>,
+    /// the belt that goes under the pockets, the same way
+    strip: std::cell::Cell<Option<(glow::Texture, i32, i32)>>,
+    /// a message is under the board, which makes room for it
+    pub above: std::cell::Cell<bool>,
     /// which of the two has the picture
     honing: std::cell::Cell<usize>,
     /// what the second screen's texture has: the look it's from, and if it's the cut out one. Handing pixels to the
@@ -259,7 +263,7 @@ impl Window {
             let cutout = Self::program(&gl, BOARD_VERTEX, BOARD_FRAGMENT).map_err(|error| log::warn!("sem recorte: {error}")).ok();
             let hone = Self::hone(&gl).map_err(|error| log::warn!("sem quadros refeitos: {error}")).ok();
             let sheets = Sheets::new(&gl, 320, 240).map_err(|error| log::warn!("a segunda tela vai do jeito antigo: {error}")).ok();
-            Window { gl, target: None, direct: false, tall: std::cell::Cell::new(720), honing: Default::default(), notice: Default::default(), sheets, waited: Default::default(), screens, veil, cutout, hone, held: Default::default(), stale: std::cell::RefCell::new(Stale { pixels: Vec::new(), squares: [true; ACROSS * DOWN] }), honed: Default::default() }
+            Window { gl, target: None, direct: false, tall: std::cell::Cell::new(720), honing: Default::default(), notice: Default::default(), strip: Default::default(), above: Default::default(), sheets, waited: Default::default(), screens, veil, cutout, hone, held: Default::default(), stale: std::cell::RefCell::new(Stale { pixels: Vec::new(), squares: [true; ACROSS * DOWN] }), honed: Default::default() }
         }
     }
 
@@ -330,10 +334,19 @@ impl Window {
 
     /// puts that up from the next picture on, none takes it down. The colours come multiplied by the alpha
     pub fn tell(&self, notice: Option<(&[u8], i32, i32)>) {
+        self.keep(&self.notice, notice);
+    }
+
+    /// the belt as it's to be from the next picture on, whenever the pockets are up
+    pub fn belt(&self, strip: Option<(&[u8], i32, i32)>) {
+        self.keep(&self.strip, strip);
+    }
+
+    fn keep(&self, place: &std::cell::Cell<Option<(glow::Texture, i32, i32)>>, notice: Option<(&[u8], i32, i32)>) {
         let gl = &self.gl;
         // SAFETY: a texture of our own the size of the pixels
         unsafe {
-            if let Some((old, ..)) = self.notice.take() {
+            if let Some((old, ..)) = place.take() {
                 gl.delete_texture(old);
             }
             let Some((pixels, width, height)) = notice.filter(|(pixels, width, height)| pixels.len() == (width * height * 4) as usize) else { return };
@@ -345,19 +358,19 @@ impl Window {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
             }
             gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(pixels)));
-            self.notice.set(Some((texture, width, height)));
+            place.set(Some((texture, width, height)));
         }
     }
 
-    unsafe fn draw_notice(&self, wide: i32, bottom: i32) {
+    unsafe fn draw_kept(&self, kept: Option<(glow::Texture, i32, i32)>, left: Option<i32>, bottom: i32) {
         let gl = &self.gl;
-        let (Some((texture, width, height)), Some(program), Some((_, vertex_array))) = (self.notice.get(), self.cutout, self.veil) else { return };
+        let (Some((texture, width, height)), Some(program), Some((_, vertex_array))) = (kept, self.cutout, self.veil) else { return };
         for state in [glow::SCISSOR_TEST, glow::DEPTH_TEST, glow::STENCIL_TEST, glow::CULL_FACE, glow::COLOR_LOGIC_OP] {
             gl.disable(state);
         }
         gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, self.target);
         gl.color_mask(true, true, true, true);
-        gl.viewport((wide - width) / 2, bottom, width, height);
+        gl.viewport(left.unwrap_or((self.tall.get() * 16 / 9 - width) / 2), bottom, width, height);
         gl.enable(glow::BLEND);
         gl.blend_equation(glow::FUNC_ADD);
         gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
@@ -482,11 +495,12 @@ impl Window {
                     gl.use_program(Some(program));
                     gl.bind_vertex_array(Some(vertex_array));
                     // twice behind the clock, whose question's balloon is right under it
-                    for _ in 0..1 + found.board.is_some_and(board::Board::clock) as u32 {
+                    // (and never over a message)
+                    for _ in 0..if self.above.get() || found.board == Some(board::Board::Aside) { 0 } else { 1 + found.board.is_some_and(board::Board::clock) as u32 } {
                         gl.draw_arrays(glow::TRIANGLES, 0, 3);
                     }
-                    if let (Some(program), true) = (self.cutout, found.board.is_some()) {
-                        let [left, top, right, bottom] = board::PLACE.map(on);
+                    if let (Some(program), Some(shown)) = (self.cutout, found.board) {
+                        let [left, top, right, bottom] = board::place(shown, self.above.get()).0.map(on);
                         gl.viewport(left, tall - bottom, right - left, bottom - top);
                         gl.enable(glow::SCISSOR_TEST);
                         gl.scissor(left, tall - bottom, right - left, bottom - top);
@@ -507,16 +521,20 @@ impl Window {
                     let [left, top, right, bottom] = [left, top, right, bottom].map(on);
                     gl.blit_framebuffer(x0 * times, y0 * times, x1 * times, y1 * times, left, tall - top, right, tall - bottom, glow::COLOR_BUFFER_BIT, glow::LINEAR);
                 }
+                if found.board == Some(board::Board::Pockets) && !self.above.get() {
+                    let [left, top, _, high] = belt::PLACE;
+                    self.draw_kept(self.strip.get(), Some(on(left)), tall - on(top + high));
+                }
                 // letters are painted a run at a time, the renderer sets the scissor's box anew per draw
                 gl.enable(glow::SCISSOR_TEST);
-                for ([left, top, right, bottom], [r, g, b]) in cuts.iter().flat_map(|cut| cut.paint(pixels, tall)).chain(found.map.then(|| overlay::ring(map_pick, tall)).into_iter().flatten()).chain(pick.map(|t| overlay::ring_around(t.from, t.radius, tall)).into_iter().flatten()) {
+                for ([left, top, right, bottom], [r, g, b]) in cuts.iter().flat_map(|cut| cut.paint(pixels, tall)).chain(found.ring(map_pick, tall)).chain(pick.map(|t| overlay::ring_around(t.from, t.radius, tall)).into_iter().flatten()) {
                     gl.scissor(left, tall - bottom, right - left, bottom - top);
                     gl.clear_color(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0);
                     gl.clear(glow::COLOR_BUFFER_BIT);
                 }
                 gl.scissor(0, 0, wide, tall);
             }
-            self.draw_notice(wide, on(24));
+            self.draw_kept(self.notice.get(), None, on(24));
             gl.enable(glow::SCISSOR_TEST);
         }
     }

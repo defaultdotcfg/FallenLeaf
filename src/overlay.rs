@@ -24,11 +24,13 @@ pub struct Found {
     pub map: bool,
     /// it goes over the scene nearly whole
     pub board: Option<Board>,
+    /// a question w/ two buttons, picked the same way as the map's: their boxes, left and right
+    pub ask: Option<[[i32; 4]; 2]>,
+    /// the campsite's van: what somebody there says about themself w/ the button to order, or what's asked about an order
+    pub van: bool,
 }
 
-/// where to tap for the map's buttons, left and right
-pub const MAP_TAPS: [(u16, u16); 2] = [(61, 223), (259, 223)];
-/// their boxes on the bottom screen
+/// the map's two buttons: boxes on the bottom screen
 const MAP_BUTTONS: [[i32; 4]; 2] = [[3, 209, 116, 29], [201, 209, 116, 29]];
 /// the map screen goes at 80% of the whole screen's three times
 const MAP: i32 = 12;
@@ -49,7 +51,92 @@ fn map(pixels: &[u8]) -> Option<Found> {
         return None;
     }
     let button = |i: usize| Some(placed(MAP_BUTTONS[i], 14));
-    Some(Found { cuts: [Some(placed([65, 18, 192, 186], 2)), button(0), button(1)], map: true, board: None })
+    Some(Found { cuts: [Some(placed([65, 18, 192, 186], 2)), button(0), button(1)], map: true, board: None, ask: None, van: false })
+}
+
+/// the question the photo booth has about its picture: a cream balloon w/ a blue edge over the darkened cloth. The picture's
+/// in the upper two thirds, so it goes under it
+fn ask(pixels: &[u8]) -> Option<Found> {
+    // (the cloth goes thru its colours all the time, yellow ones among them)
+    let dim = |x, y| { let [r, g, b] = at(pixels, x, y).map(i32::from); (90..=180).contains(&r) && (60..=155).contains(&g) && (30..=135).contains(&b) && r > g + 4 && g > b + 4 };
+    let cream = |x, y| { let [r, g, b] = at(pixels, x, y); r >= 240 && g >= 225 && (170..=235).contains(&b) };
+    // the same over the van's list, whose two buttons are dark under it
+    let [r, g, b] = at(pixels, 40, 236);
+    let van = r < 40 && (60..=110).contains(&g) && (60..=110).contains(&b);
+    let around = [(1, 120), (318, 120), (1, 236), (318, 236), (40, 236), (280, 236), (80, 4), (240, 4)];
+    if around.iter().filter(|&&(x, y)| dim(x, y)).count() < 7 - van as usize || ![(160, 22), (160, 160), (30, 60), (290, 60)].iter().all(|&(x, y)| cream(x, y)) {
+        return None;
+    }
+    // a button's light along its upper edge
+    let blue = |x: i32, y: i32| { let [r, g, b] = at(pixels, x, y); r < 215 && g >= 185 && b >= 175 && g as i32 - r as i32 > 25 };
+    let button = |from: i32, to: i32| (from..to).filter(|&x| blue(x, 177)).count() >= 80;
+    let two = button(44, 157) && button(164, 277);
+    // (w/ a single one the title's A is enough)
+    if !two && !(van && (100..220).filter(|&x| blue(x, 180)).count() >= 80) {
+        return None;
+    }
+    // words above that part would be cut off
+    let words = |to: i32| (24..to).any(|y| (40..280).any(|x| at(pixels, x, y).iter().map(|&c| c as u32).sum::<u32>() < 230));
+    if van {
+        // where the list was: what's ordered is in the middle, its price under it
+        let from = if words(50) { [8, 10, 304, 220] } else { [36, 50, 248, if two { 156 } else { 164 }] };
+        let cut = Cut { from, to: [1250 - sized(from[2], BOX), 120], size: BOX, radius: if words(50) { 60 } else { 22 }, text: false };
+        return Some(Found { cuts: [Some(cut), None, None], map: false, board: None, ask: two.then_some(ASKED), van: true });
+    }
+    let words = words(76);
+    let cut = if words {
+        Cut { from: [8, 10, 304, 220], to: [640 - 304, 20], size: 10, radius: 60, text: false }
+    } else {
+        Cut { from: [24, 78, 272, 126], to: [640 - 272 * 4 / 5, 508], size: BOX, radius: 22, text: false }
+    };
+    Some(Found { cuts: [Some(cut), None, None], map: false, board: None, ask: Some(ASKED), van: false })
+}
+
+/// the two buttons of such a question
+const ASKED: [[i32; 4]; 2] = [[43, 172, 114, 29], [163, 172, 114, 29]];
+
+/// the van's button to order, w/o the ticket on its left end
+const ORDER: [i32; 4] = [84, 206, 175, 28];
+
+/// the van at the campsite: who's in it w/ a line about them, the player walks around under that, and the list of what they have
+fn van(pixels: &[u8]) -> Option<Found> {
+    let like = |points: &[(i32, i32)], want: [u8; 3], near: u8| points.iter().all(|&(x, y)| at(pixels, x, y).iter().zip(want).all(|(a, b)| a.abs_diff(b) <= near));
+    let cut = |from: [i32; 4], to: [i32; 2], radius: i32| Some(Cut { from, to, size: BOX, radius, text: false });
+    if like(&[(110, 210), (205, 212), (210, 212), (250, 210)], [231, 69, 49], 24) && like(&[(12, 60), (12, 120), (307, 60), (307, 120)], [74, 67, 43], 28) {
+        // up at the right, the name on its edge, and the button down in the corner
+        let to = [1250 - sized(312, BOX), 44];
+        let button = cut(ORDER, [1250 - sized(ORDER[2], BOX), 700 - sized(ORDER[3], BOX)], 14);
+        return Some(Found { cuts: [button, cut([4, 17, 312, 180], to, 22), cut([22, 4, 118, 30], [to[0] + sized(18, BOX), to[1] - sized(13, BOX)], 15)], map: false, board: None, ask: None, van: true });
+    }
+    let panel = like(&[(27, 60), (27, 120), (296, 60), (296, 120)], [255, 235, 165], 12) && like(&[(40, 60), (40, 120), (40, 180)], [255, 227, 132], 12) && like(&[(60, 29), (160, 29), (240, 29)], [255, 182, 0], 24);
+    // (the one that confirms is dull till something's picked)
+    let bright = |x| like(&[(x, 212)], [57, 215, 214], 24);
+    if !panel || !bright(10) || !(bright(308) || like(&[(308, 212)], [99, 170, 189], 24)) {
+        return None;
+    }
+    // clear of what's shown in the middle, the coupons above and the price below
+    let left = 1250 - sized(275, BOX);
+    Some(Found { cuts: [cut([23, 24, 275, 184], [left, 120], 16), cut(MAP_BUTTONS[0], [left, 428], 14), cut(MAP_BUTTONS[1], [1250 - sized(116, BOX), 428], 14)], map: false, board: None, ask: None, van: false })
+}
+
+/// an X on a round button, about that place of the page, as runs on the window like the letters'
+fn badge(middle: [i32; 2], tall: i32) -> Vec<([i32; 4], [u8; 3])> {
+    let [x, y] = middle.map(|at| on(at, tall));
+    let (round, edge, reach, thick) = (on(24, tall), on(3, tall), on(10, tall), on(5, tall));
+    let half = |row: i32, radius: i32| ((radius * radius - row * row).max(0) as f32).sqrt().round() as i32;
+    let mut out = Vec::new();
+    for row in -round..round {
+        let mut run = |from: i32, to: i32, colour: [u8; 3]| if to > from { out.push(([x + from, y + row, x + to, y + row + 1], colour)) };
+        let (wide, inner) = (half(row, round), if row.abs() < round - edge { half(row, round - edge) } else { 0 });
+        run(-wide, wide, [255, 255, 255]);
+        run(-inner, inner, [58, 42, 30]);
+        if row.abs() <= reach {
+            for at in [row, -row] {
+                run(at - thick / 2, at - thick / 2 + thick, [255, 249, 232]);
+            }
+        }
+    }
+    out
 }
 
 /// a place on the 1280x720 page as one on a window that many rows high. Neighbours stay neighbours
@@ -57,18 +144,18 @@ pub fn on(at: i32, tall: i32) -> i32 {
     (at * tall + 360).div_euclid(720)
 }
 
-/// a band around one of the map's buttons, as runs on the window like the letters'
-pub fn ring(pick: usize, tall: i32) -> Vec<([i32; 4], [u8; 3])> {
-    ring_around(MAP_BUTTONS[pick.min(1)], 14, tall)
+/// a band around any box of a screen shown at the map's size, as runs on the window like the letters'
+pub fn ring_around(from: [i32; 4], radius: i32, tall: i32) -> Vec<([i32; 4], [u8; 3])> {
+    ring(placed(from, radius), tall)
 }
 
-/// same, around any box of a screen shown at that size
-pub fn ring_around(from: [i32; 4], radius: i32, tall: i32) -> Vec<([i32; 4], [u8; 3])> {
+/// same, around a box wherever it went
+fn ring(cut: Cut, tall: i32) -> Vec<([i32; 4], [u8; 3])> {
+    let (from, size) = (cut.from, cut.size);
     let (band, thin) = (on(8, tall), on(3, tall));
-    let cut = placed(from, radius);
     let [left, top] = cut.to.map(|at| on(at, tall));
-    let (width, height) = (on(cut.to[0] + sized(cut.from[2], MAP), tall) - left, on(cut.to[1] + sized(cut.from[3], MAP), tall) - top);
-    let radius = on(sized(cut.radius, MAP), tall);
+    let (width, height) = (on(cut.to[0] + sized(from[2], size), tall) - left, on(cut.to[1] + sized(from[3], size), tall) - top);
+    let radius = on(sized(cut.radius, size), tall);
     // how far a row of a round box of this size starts from its left
     let inset = |row: i32, height: i32, radius: i32| {
         let down = radius - row.min(height - 1 - row);
@@ -249,21 +336,91 @@ fn title(pixels: &[u8]) -> Option<Found> {
         return None;
     }
     let asks = around(pixels, 110..210, 108..134, ink).is_some_and(|(_, count)| (40..600).contains(&count));
-    Some(Found { cuts: [asks.then_some(Cut { from: [116, 107, 88, 27], to: [640 - 88, 600], size: 10, radius: 0, text: true }), None, None], map: false, board: None })
+    Some(Found { cuts: [asks.then_some(Cut { from: [116, 107, 88, 27], to: [640 - 88, 600], size: 10, radius: 0, text: true }), None, None], map: false, board: None, ask: None, van: false })
 }
 
 pub fn find(pixels: &[u8]) -> Option<Found> {
     if pixels.len() < 320 * 240 * 4 {
         return None;
     }
-    let whole = |board| Found { cuts: [None; 3], map: false, board: Some(board) };
-    title(pixels).or_else(|| map(pixels)).or_else(|| board::find(pixels).map(whole)).or_else(|| answers(pixels).or_else(|| choice(pixels)).or_else(|| answers_over(pixels)).map(|cut| Found { cuts: [Some(cut), None, None], map: false, board: None }))
+    let whole = |board| Found { cuts: [None; 3], map: false, board: Some(board), ask: None, van: false };
+    title(pixels).or_else(|| map(pixels)).or_else(|| ask(pixels)).or_else(|| van(pixels)).or_else(|| board::amiibo(pixels).then_some(Found::AMIIBO)).or_else(|| board::find(pixels).map(whole)).or_else(|| answers(pixels).or_else(|| choice(pixels)).or_else(|| answers_over(pixels)).map(|cut| Found { cuts: [Some(cut), None, None], map: false, board: None, ask: None, van: false }))
 }
 
 impl Found {
+    /// the two buttons left and right go between, their boxes on the bottom screen
+    fn pair(&self) -> Option<[[i32; 4]; 2]> {
+        if self.map { Some(MAP_BUTTONS) } else { self.ask }
+    }
+
+    pub fn picks(&self) -> bool {
+        self.pair().is_some()
+    }
+
+    /// there's the van's button, X is for it
+    pub fn orders(&self) -> bool {
+        self.van && self.ask.is_none() && self.cuts[1].is_some()
+    }
+
+    /// that one w/o the line about who's there
+    pub fn button(mut self) -> Found {
+        self.cuts[1..].fill(None);
+        self
+    }
+
+    /// where to tap for one of them
+    pub fn tap(&self, pick: usize) -> Option<(u16, u16)> {
+        let order = self.orders().then_some([ORDER; 2]);
+        self.pair().or(order).map(|pair| pair[pick.min(1)]).map(|[x, y, width, height]| ((x + width / 2) as u16, (y + height / 2) as u16))
+    }
+
+    /// the band around the one that's picked
+    pub fn ring(&self, pick: usize, tall: i32) -> Vec<([i32; 4], [u8; 3])> {
+        if let (true, None, Some(cut)) = (self.van, self.ask, self.cuts[0]) {
+            // (the title's own button's enough for a message)
+            return if cut.from == ORDER { badge([cut.to[0] - 8, cut.to[1] + sized(ORDER[3], BOX) / 2], tall) } else { Vec::new() };
+        }
+        let (Some(pair), Some(cut)) = (self.pair(), self.cuts[0]) else { return Vec::new() };
+        let from = pair[pick.min(1)];
+        if self.map {
+            return ring_around(from, 14, tall);
+        }
+        let to = [cut.to[0] + sized(from[0] - cut.from[0], cut.size), cut.to[1] + sized(from[1] - cut.from[1], cut.size)];
+        ring(Cut { from, to, size: cut.size, radius: 14, text: false }, tall)
+    }
+
+    /// an amiibo's asked for: what it says and how to leave, over at the right and clear of who's talking. The rest of that
+    /// screen only shows how to hold a console
+    const AMIIBO: Found = Found { cuts: [
+        Some(Cut { from: [12, 6, 296, 102], to: [798, 8], size: BOX, radius: 12, text: false }),
+        Some(Cut { from: [74, 211, 172, 26], to: [898, 178], size: BOX, radius: 13, text: false }),
+        None,
+    ], map: false, board: None, ask: None, van: false };
+
+    /// the second screen as it's to be cut, where that isn't as it is: the line about leaving lies on drawings, only its
+    /// letters are kept
+    pub fn cleaned(&self, pixels: &[u8]) -> Option<Vec<u8>> {
+        let line = self.cuts[1].filter(|_| *self == Self::AMIIBO)?.from;
+        let mut out = pixels[..320 * 240 * 4].to_vec();
+        for y in line[1]..line[1] + line[3] {
+            for x in line[0]..line[0] + line[2] {
+                let here = at(pixels, x, y).map(i32::from);
+                let (low, high) = (*here.iter().min().unwrap(), *here.iter().max().unwrap());
+                let ink = if high - low > 24 { 0 } else { ((165 - high) * 256 / 75).clamp(0, 256) };
+                for (i, (paper, ink_of)) in [(255, 82), (247, 73), (123, 41)].into_iter().enumerate() {
+                    out[((y * 320 + x) * 4) as usize + i] = (paper + (ink_of - paper) * ink / 256) as u8;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// a screen that isn't known, as it's to be shown
+    pub const ASIDE: Found = Found { cuts: [None; 3], map: false, board: Some(Board::Aside), ask: None, van: false };
+
     /// a map of the title's, as it's to be shown
     pub fn chart(from: [i32; 4], place: Place) -> Found {
-        Found { cuts: [Some(chart_cut(from, place)), None, None], map: false, board: None }
+        Found { cuts: [Some(chart_cut(from, place)), None, None], map: false, board: None, ask: None, van: false }
     }
 }
 
@@ -434,7 +591,7 @@ mod tests {
                         let pick = std::env::var("PICK").ok().and_then(|p| p.parse().ok()).unwrap_or(0usize);
                         rings = board::targets(board, bottom).get(pick).map(|t| ring_around(t.from, t.radius, 720)).unwrap_or_default();
                     }
-                    let runs = found.cuts.iter().flatten().flat_map(|cut| cut.paint(bottom, 720)).chain(found.map.then(|| ring(1, 720)).into_iter().flatten()).chain(rings);
+                    let runs = found.cuts.iter().flatten().flat_map(|cut| cut.paint(bottom, 720)).chain((found.map || found.van).then(|| found.ring(1, 720)).into_iter().flatten()).chain(rings);
                     for ([left, top, right, low], color) in runs {
                         for y in top.max(0)..low.min(720) {
                             for x in left.max(0)..right.min(1280) {
@@ -446,5 +603,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// the van's screens captured from the title: what's told, the list, the question and the message after it
+    #[test]
+    fn the_van_goes_thru_its_screens() {
+        let Ok(list) = std::env::var("VAN") else { return };
+        let all: Vec<Found> = list.split_whitespace().map(|path| find(&std::fs::read(path).unwrap()[400 * 240 * 4..]).expect(path)).collect();
+        let (told, list, asked, done) = (all[0], all[1], all[2], all[3]);
+        assert!(told.orders() && !told.picks() && told.tap(1) == Some((171, 220)));
+        assert!(told.button().van && !told.button().orders() && !told.ring(1, 720).is_empty());
+        // its own buttons work the list and the message
+        assert!(!list.van && !list.picks() && list.tap(1).is_none() && list.cuts.iter().all(|cut| cut.is_some()));
+        assert!(asked.van && asked.picks() && asked.tap(0) == Some((100, 186)) && asked.tap(1) == Some((220, 186)));
+        assert!(done.van && !done.picks() && !done.orders() && done.tap(1).is_none() && done.ring(1, 720).is_empty());
     }
 }
