@@ -17,7 +17,7 @@ const jobs = {
     let src = new Uint8Array(await blob.arrayBuffer());
     if (src.length > 1 << 20 && name !== 'entries.c') src = new TextEncoder().encode(eased(new TextDecoder().decode(src)));
     const r = await run(clang, ['clang', ...FLAGS, '-c', '/' + name, '-o', '/o.o'], [...heads, [name, src]]), o = r.get('o.o');
-    return { code: r.code, err: r.err.slice(0, 2000), mb: r.mb, obj: r.code || !o ? null : new Blob([o]) }; },
+    return { code: r.code, err: r.err.slice(0, 2000), mb: r.mb, ...(r.code || !o ? { obj: null } : { obj: new Blob([o]), kept: await new Response(new Blob([o]).stream().pipeThrough(new CompressionStream('gzip'))).blob() }) }; },
   // the title itself at work: what has the files it goes on from, each name of its answer comes back
   async engine({ m, cci, cia, what, has }, id){
     const files = [['game.cci', source(cci)], ['update.cia', source(cia)], ['f/x', new Uint8Array(1)]];

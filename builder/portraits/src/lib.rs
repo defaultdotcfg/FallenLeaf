@@ -22,6 +22,10 @@ const TITLE: &str = "0004000000086300";
 /// frames from the kept scene on till the resident stands out of the tent, looking ahead
 const SCENE: u32 = 246;
 const STANDS: u32 = 576;
+/// the resident's made of what the save says a little after this one, a change of looks up to here is seen
+const DRESS: u32 = 278;
+/// how many of the last frames are drawn, the title shows one a frame or two later
+const DRAWN: u32 = 3;
 
 struct Title { system: System, folder: String }
 
@@ -140,6 +144,7 @@ fn begin() {
         if part % 2 == 1 { far(10 + part / 2, 15); }
     }
     t.on(0..SCENE);
+    t.on(SCENE..DRESS);
     t.keep("cena");
     far(15, 15);
 }
@@ -192,7 +197,7 @@ fn pictures(part: usize, parts: usize) {
             let bytes: Vec<u8> = (0..bytes.len() / 2).map(|i| u8::from_str_radix(&bytes[i * 2..][..2], 16).unwrap()).collect();
             t.system.memory.write_bytes(LOOKS + at, &bytes);
         }
-        t.on(SCENE..STANDS - 6);
+        t.on(DRESS..STANDS - DRAWN);
         // clothes reach further down than one picture does
         let tall = name.len() > 4;
         let here = if tall { t.system.save_state().unwrap() } else { Vec::new() };
@@ -201,7 +206,7 @@ fn pictures(part: usize, parts: usize) {
             if skip > 0 { t.load(&here); }
             *zakuro_gpu::CLOSER.lock().unwrap() = Some([3.0, 3.2, from, 125.0]);
             zakuro_gpu::BLIND.store(false, std::sync::atomic::Ordering::Relaxed);
-            t.on(STANDS - 6..STANDS);
+            t.on(STANDS - DRAWN..STANDS);
             zakuro_gpu::BLIND.store(true, std::sync::atomic::Ordering::Relaxed);
             *zakuro_gpu::CLOSER.lock().unwrap() = None;
             let seen = t.system.read_screen(Screen::Top);
@@ -244,6 +249,10 @@ fn finish() {
 }
 
 pub fn run() -> i32 {
+    // many of these run at a time, beside a compiler on each core: more threads only wait for each other
+    if std::env::var_os("RAYON_NUM_THREADS").is_none() {
+        std::env::set_var("RAYON_NUM_THREADS", "2");
+    }
     let words: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| words[i].parse().unwrap();
     match words[0].as_str() {

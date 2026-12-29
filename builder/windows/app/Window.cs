@@ -16,7 +16,7 @@ class Janela : Form {
     readonly TableLayoutPanel inicio = Folha(), fazendo = Folha(), fim = Folha(); readonly ComboBox lingua = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = 120, Anchor = AnchorStyles.Right };
     readonly Dictionary<string, Label> says = new Dictionary<string, Label>(); readonly Label[] etapas = new Label[3], partes = new Label[3];
     readonly Label temBase = Diz(Fraco), temCia = Diz(Fraco), erro = Diz(Ruim), resta = Diz(Fraco), salvo = Diz(Texto); readonly Caixa caixa = new Caixa(); readonly Label qual = Diz(Fraco);
-    readonly Botao escolher = new Botao(), comecar = new Botao(), pasta = new Botao(), nova = new Botao { Visible = false, Margin = new Padding(0, 4, 0, 10) }; Lista haNova; bool trocando; readonly ProgressBar barra = new ProgressBar { Maximum = 1000, Height = 16, Dock = DockStyle.Top }; readonly LinkLabel licencas = new LinkLabel { AutoSize = true, LinkColor = Fraco, ActiveLinkColor = Marca, Margin = new Padding(0, 8, 0, 0) };
+    readonly Botao escolher = new Botao(), comecar = new Botao(), pasta = new Botao(), nova = new Botao { Visible = false, Margin = new Padding(0, 4, 0, 10) }; Lista haNova; bool trocando; readonly ProgressBar barra = new ProgressBar { Maximum = 1000, Height = 16, Dock = DockStyle.Top }; readonly LinkLabel esquece = new LinkLabel { AutoSize = true, LinkColor = Fraco, ActiveLinkColor = Marca, Margin = new Padding(0, 8, 0, 0), Visible = false }, licencas = new LinkLabel { AutoSize = true, LinkColor = Fraco, ActiveLinkColor = Marca, Margin = new Padding(0, 8, 0, 0) };
     int now; double first = -1; DateTime since;
     static TableLayoutPanel Folha() { var p = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty }; p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); return p; }
     static Label Diz(Color c, float size = 0, bool bold = false) { var l = new Label { AutoSize = true, ForeColor = c, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false }; if (size > 0) l.Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular); return l; }
@@ -37,7 +37,8 @@ class Janela : Form {
         for (int i = 0; i < 3; i++) { lista.Controls.Add(etapas[i] = Diz(Fraco), 0, i); lista.Controls.Add(partes[i] = Diz(Fraco), 1, i); partes[i].Anchor = AnchorStyles.Right; }
         fazendo.Controls.Add(lista); fazendo.Controls.Add(barra); fazendo.Controls.Add(resta);
         foreach (var c in new Control[] { Fala("pronto", Texto, 17, true), salvo, pasta, Fala("copiar", Texto), Fala("seu", Fraco) }) fim.Controls.Add(c);
-        var pe = Folha(); pe.Controls.Add(licencas);
+        var pe = Folha(); pe.Controls.Add(licencas); pe.Controls.Add(esquece);
+        esquece.Click += (_, x) => { if (going || MessageBox.Show(this, t["esquecer"], "FallenLeaf", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return; try { Obra.Esquece(Trabalho); } catch (Exception e2) { Erra(e2.Message); } Guardado(); };
         foreach (var c in new Control[] { pe, fim, fazendo, inicio, topo }) Controls.Add(c); // the last one is on top
         lingua.Items.AddRange(new object[] { "Português", "English", "Español" }); lingua.SelectedIndexChanged += (_, x) => Lingua(Linguas[lingua.SelectedIndex]);
         lingua.SelectedIndex = Math.Max(0, Array.IndexOf(Linguas, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName)); if (Array.IndexOf(Linguas, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName) < 0) lingua.SelectedIndex = 1;
@@ -61,8 +62,11 @@ class Janela : Form {
         new Thread(() => { Exception bad = null; try { Atualiza.Instala(haNova, f => { int p = (int)(f * 100); if (p != last) { last = p; BeginInvoke((Action)(() => nova.Text = string.Format(t["baixando"], p))); } }); } catch (Exception x) { bad = x; }
             try { BeginInvoke((Action)(() => { trocando = false; if (bad == null) { try { Atualiza.Reabre(); } catch (Exception x) { bad = x; } if (bad == null) { Close(); return; } } Botoes(); nova.Text = string.Format(t["nova"], haNova.Versao); Erra(t["naoatualizou"] + bad.Message); })); } catch (InvalidOperationException) { } }) { IsBackground = true }.Start();
     }
-    void Mostra(Control c) { foreach (var p in new[] { inicio, fazendo, fim }) p.Visible = p == c; }
-    void Lingua(string l) { t = Textos.T[l]; var aqui = Atualiza.Aqui(); Text = "FallenLeaf" + (aqui != null ? " " + aqui : ""); if (haNova != null && !trocando) nova.Text = string.Format(t["nova"], haNova.Versao); foreach (var s in says) s.Value.Text = t[s.Key]; qual.Text = t["qual"]; escolher.Text = t["escolher"]; comecar.Text = t["comecar"]; pasta.Text = t["pasta"]; licencas.Text = t["licencas"]; if (saida != null) salvo.Text = t["salvo"] + saida; Tem(); Erra(amiss, whose); Passo(""); }
+    static string Trabalho { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FallenLeaf"); } }
+    // what's kept so that the next version is ready in a moment, and the way to be rid of it
+    void Guardado() { long mb = 0; try { mb = Obra.Guardados(Trabalho); } catch (Exception) { } esquece.Text = string.Format(t["guardado"], mb); esquece.Visible = mb > 0 && !going; }
+    void Mostra(Control c) { foreach (var p in new[] { inicio, fazendo, fim }) p.Visible = p == c; Guardado(); }
+    void Lingua(string l) { t = Textos.T[l]; var aqui = Atualiza.Aqui(); Text = "FallenLeaf" + (aqui != null ? " " + aqui : ""); if (haNova != null && !trocando) nova.Text = string.Format(t["nova"], haNova.Versao); foreach (var s in says) s.Value.Text = t[s.Key]; qual.Text = t["qual"]; escolher.Text = t["escolher"]; comecar.Text = t["comecar"]; pasta.Text = t["pasta"]; licencas.Text = t["licencas"]; Guardado(); if (saida != null) salvo.Text = t["salvo"] + saida; Tem(); Erra(amiss, whose); Passo(""); }
     void Tem() { foreach (var k in new[] { "base", "atualizacao" }) { var l = k == "base" ? temBase : temCia; string f; bool has = files.TryGetValue(k, out f); l.Text = (has ? "✓  " : "•  ") + t[k] + (has ? ": " + Path.GetFileName(f) : ""); l.ForeColor = has ? Marca : Fraco; } comecar.Visible = files.Count == 2; }
     void Erra(string m, string name = "") { amiss = m; whose = name; string s; erro.Text = (name.Length > 0 ? name + ": " : "") + (t.TryGetValue(m, out s) ? s : m); erro.Visible = m.Length > 0; }
     public void Pega(string[] list) { Erra(""); foreach (var f in list) try { files[Arquivo.Tipo(f)] = f; } catch (Falha x) { Erra(x.Palavra, Path.GetFileName(f)); } catch (Exception x) { Erra(x.Message, Path.GetFileName(f)); } Tem(); }
@@ -74,7 +78,7 @@ class Janela : Form {
     public Action<int> Acabou;
     public void Vai(string to) {
         saida = to; going = true; first = -1; now = 0; Passo(""); barra.Value = 0; resta.Text = ""; lingua.Focus(); Mostra(fazendo); Erra(""); SetThreadExecutionState(0x80000001);
-        var o = obra = new Obra(Pecas, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FallenLeaf"), files["base"], files["atualizacao"], to, (s, p, n) => { try { BeginInvoke((Action)(() => Conta(s, p, n))); } catch (InvalidOperationException) { } });
+        var o = obra = new Obra(Pecas, Trabalho, files["base"], files["atualizacao"], to, (s, p, n) => { try { BeginInvoke((Action)(() => Conta(s, p, n))); } catch (InvalidOperationException) { } });
         new Thread(() => { Exception bad = null; try { o.Faz(); } catch (Exception x) { bad = x; }
             try { BeginInvoke((Action)(() => { going = false; obra = null; SetThreadExecutionState(0x80000000); try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "FallenLeaf.log"), string.Join("\r\n", o.Registro) + (bad == null ? "" : "\r\n" + bad)); } catch (Exception) { }
                 if (bad == null) { salvo.Text = t["salvo"] + to; Mostra(fim); } else { Mostra(inicio); var f = bad as Falha; if (f != null) Erra(f.Palavra == "espaco" ? t["espaco"] + f.Message : f.Palavra); else Erra(t["falhou"] + (bad.Message.Length > 400 ? bad.Message.Substring(0, 400) + "…" : bad.Message)); }

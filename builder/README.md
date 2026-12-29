@@ -12,3 +12,16 @@ As peças compiladas (`port.o`, os `.wasm` e os `.exe`) não ficam no repositór
 Cada release leva um arquivo só, o `FallenLeaf.zip`, feito por `windows/app/package.py`. É por ele que o programa do Windows se atualiza: a tag precisa ter um número maior que o da versão instalada.
 
 `portraits/data/model.z` guarda só as diferenças numéricas entre um save novo e um já começado, usadas como ponto de partida pelo assistente de cidade.
+
+## O que fica guardado entre versões
+
+Depois da primeira montagem, o programa do Windows (`%LOCALAPPDATA%/FallenLeaf/guardado`) e a página (IndexedDB) guardam o que foi feito a partir da cópia da pessoa, comprimido. Uma versão nova refaz só o que mudou:
+
+| Guardado | É refeito quando muda |
+|---|---|
+| Código compilado | o compilador, o conversor, as opções de compilação (`FLAGS`, `EASED`) ou a atualização do jogo |
+| Retratos e cidade | o número em `portraits/engine.txt` ou um dos dois arquivos do jogo |
+
+Quem mexer em `portraits` precisa tirar todos os retratos de novo e comparar: `engine.py same` se saíram iguais, `engine.py new` se mudaram. Sem isso `package.py` e `web/parts.py` se recusam a montar o pacote.
+
+A página publicada sai de `web/parts.py PASTA SAIDA`.

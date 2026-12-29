@@ -1,5 +1,5 @@
 // the whole way from the person's two files to their NRO, all in their own computer. The page does the same: ../../web/page/engine.js
-using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions; using System.Threading;
+using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.IO.Compression; using System.Linq; using System.Runtime.InteropServices; using System.Security.Cryptography; using System.Text; using System.Text.RegularExpressions; using System.Threading;
 
 /// what went wrong, by a word there's a text for in each language, or as it was told
 class Falha : Exception { public string Palavra; public Falha(string palavra, string texto) : base(texto) { Palavra = palavra; } }
@@ -9,6 +9,14 @@ static class Arquivo {
     static byte[] At(FileStream f, long at, int n) { var b = new byte[n]; if (at < 0 || at + n > f.Length) throw new Falha("danificado", "fim do arquivo"); f.Position = at; int k = 0, r; while (k < n && (r = f.Read(b, k, n - k)) > 0) k += r; return b; }
     static ulong Big(byte[] b, int at) { ulong x = 0; for (int i = 0; i < 8; i++) x = x << 8 | b[at + i]; return x; }
     static bool Open(byte[] n) { return BitConverter.ToUInt32(n, 0x100) == 0x4843434e && (n[0x18f] & 4) != 0; }
+    /// tells one file from another w/o reading all of it: its size and 256 pieces from its first to its last byte. engine.js has the same
+    public static string Marca(string path) {
+        using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var h = SHA256.Create()) {
+            const int N = 256, P = 1 << 14; var b = Encoding.ASCII.GetBytes(f.Length + "\n"); h.TransformBlock(b, 0, b.Length, null, 0);
+            for (int i = 0; i < N; i++) { b = At(f, (long)((f.Length - P) / (double)(N - 1) * i), P); h.TransformBlock(b, 0, P, null, 0); }
+            h.TransformFinalBlock(b, 0, 0); return BitConverter.ToString(h.Hash, 0, 8).Replace("-", "").ToLowerInvariant();
+        }
+    }
     /// "base" or "atualizacao"; a Falha when it's neither
     public static string Tipo(string path) {
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
@@ -51,7 +59,9 @@ static class Filhos {
 
 class Obra {
     const long MADE = 787321838; const int PICTURES = 419;
-    static readonly string[] FLAGS = "clang -target aarch64-none-elf -mcpu=cortex-a57 -O2 -ffreestanding -ffp-contract=off -fno-math-errno -fPIC -fvisibility=hidden -fno-stack-protector -ffunction-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -g0 -w".Split(' ');
+    static readonly string[] FLAGS = "clang -target aarch64-none-elf -mcpu=cortex-a57 -O2 -ffreestanding -ffp-contract=off -fno-math-errno -fPIC -fvisibility=hidden -fno-stack-protector -ffunction-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-vectorize -fno-slp-vectorize -fno-unroll-loops -g0 -w".Split(' ');
+    /// those w/ the largest functions, which take the longest whatever their size: they go first, so that none is left alone at the end
+    static readonly string[] SLOW = "440 345 344 386 333 264 334 439 336 377 446 415 024 335".Split(' ').Select(n => "code" + n).ToArray();
     static readonly string[] LINK = "ld.lld -m aarch64elf -pie --no-dynamic-linker --gc-sections --allow-multiple-definition -z text -z now --pack-dyn-relocs=relr --strip-debug --defsym=nir_shader_clone=abort -o jogo.elf".Split(' ');
     readonly string pecas, pasta, cci, cia, saida; readonly Action<string, double, int[]> diz;
     readonly List<Process> vivos = new List<Process>(); readonly object tranca = new object(); volatile bool parar; Exception falha;
@@ -87,7 +97,44 @@ class Obra {
     }
 
     // the few functions too big to be optimized in reasonable time go w/o it
+    /// what was made for one version stays for the next ones, by what it's made from: the compiled code, and apart from it what came of running the title
+    string Guardado(string what) { return Em("guardado/" + what); }
+    bool Tem(string what, string id) { var f = Guardado(what + "/id.txt"); return File.Exists(f) && File.ReadAllText(f) == id; }
+    static void Aperta(string from, string to) { using (var a = File.OpenRead(from)) using (var b = File.Create(to)) using (var z = new GZipStream(b, CompressionLevel.Fastest)) a.CopyTo(z, 1 << 20); }
+    static void Solta(string from, string to) { using (var a = File.OpenRead(from)) using (var z = new GZipStream(a, CompressionMode.Decompress)) using (var b = File.Create(to + ".tmp")) z.CopyTo(b, 1 << 20); File.Move(to + ".tmp", to); }
+    void Todos(IEnumerable<string> what, Action<string> job) { try { System.Threading.Tasks.Parallel.ForEach(what, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 2) }, x => { if (parar) throw new OperationCanceledException(); job(x); }); } catch (AggregateException e) { throw parar ? new OperationCanceledException() : e.InnerException; } }
+    void Guarda(string what, string id, string from, IEnumerable<string> names) {
+        if (Tem(what, id)) return; var to = Guardado(what); var made = names.ToArray();
+        try {
+            foreach (var d in new[] { to + ".novo", to }) if (Directory.Exists(d)) Directory.Delete(d, true);
+            Directory.CreateDirectory(to + ".novo"); Todos(made, n => Aperta(Em(from + "/" + n), to + ".novo/" + n + ".z"));
+            // how many there are to be, and what they're of: last, so that it's all there or none
+            File.WriteAllText(to + ".novo/quantos.txt", string.Join("\n", made.Select(n => n + " " + new FileInfo(Em(from + "/" + n)).Length))); File.WriteAllText(to + ".novo/id.txt", id); Directory.Move(to + ".novo", to); Marca(what + " guardado");
+        } catch (IOException e) { Marca(what + " nao guardado: " + e.Message); } catch (UnauthorizedAccessException e) { Marca(what + " nao guardado: " + e.Message); }
+    }
+    /// out of there into the folder of the work, false when it isn't all there
+    bool Traz(string what, string id, string to) {
+        if (!Tem(what, id)) return false;
+        try {
+            var told = File.ReadAllLines(Guardado(what + "/quantos.txt")).Select(l => l.Split(' ')).ToDictionary(l => l[0], l => long.Parse(l[1])); int bad = 0;
+            // one that's damaged is made again, the others stay
+            Todos(told.Keys, n => {
+                var f = Em(to + "/" + n); if (File.Exists(f)) return;
+                try { Solta(Guardado(what + "/" + n + ".z"), f); if (new FileInfo(f).Length == told[n]) return; } catch (IOException) { } catch (InvalidDataException) { }
+                File.Delete(f); File.Delete(f + ".tmp"); Interlocked.Increment(ref bad);
+            });
+            Marca(what + " do guardado" + (bad > 0 ? ", menos " + bad : "")); if (bad == 0) return true;
+            // so that what's made in their place is kept
+            File.Delete(Guardado(what + "/id.txt")); return false;
+        } catch (IOException) { return false; } catch (FormatException) { return false; } catch (IndexOutOfRangeException) { return false; }
+    }
+    /// how much is kept, in MB, and all of it gone
+    public static long Guardados(string pasta) { var d = Path.Combine(pasta, "guardado"); return Directory.Exists(d) ? Directory.GetFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) + 524288 >> 20 : 0; }
+    public static void Esquece(string pasta) { var d = Path.Combine(pasta, "guardado"); foreach (var n in new[] { "codigo", "jogo", "codigo.novo", "jogo.novo" }) if (Directory.Exists(Path.Combine(d, n))) Directory.Delete(Path.Combine(d, n), true); if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); }
+
     static readonly Regex Inteira = new Regex(@"^void \w+\(Context \*ctx\) \{\n[\s\S]*?^\}", RegexOptions.Multiline);
+    // goes up when what this does changes: what was compiled b4 is then made again
+    const string EASED = " 1";
     string Leve(string c) {
         if (new FileInfo(c).Length <= 1 << 20 || Path.GetFileName(c) == "entries.c") return c;
         bool any = false; var latin = Encoding.GetEncoding(28591);
@@ -114,47 +161,53 @@ class Obra {
         Directory.Delete(em, true);
     }
 
-    public static int Maos() { return Math.Max(1, Math.Min(Environment.ProcessorCount - 2, (int)((Filhos.Livre() - 1) / .9))); }
+    /// a core or two are left to the person, and there's to be memory for each; what's really free is looked at again b4 each piece of work
+    public static int Maos() { int n = Environment.ProcessorCount; return Math.Max(1, Math.Min(n > 8 ? n - 2 : n - 1, (int)((Filhos.Livre() - .5) / .4))); }
 
     public void Faz() {
         // what's compiled already stays till the NRO is made, so a closed window goes on from there
-        var id = File.ReadAllText(Peca("build-id.txt")).Trim() + " " + new FileInfo(cia).Length + " " + new FileInfo(cci).Length;
-        if (!File.Exists(Em("id.txt")) || File.ReadAllText(Em("id.txt")) != id) { Limpa(); Directory.CreateDirectory(pasta); File.WriteAllText(Em("id.txt"), id); }
-        foreach (var d in new[] { "obj", "jogo" }) Directory.CreateDirectory(Em(d));
-        var root = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(pasta))); if (root.AvailableFreeSpace < 4L << 30 && !File.Exists(Em("convertido.txt"))) throw new Falha("espaco", root.Name);
+        // a line for the compiler's side, one for the engine's: when only one of the two is new, what the other made is still good
+        var ids = File.ReadAllText(Peca("build-id.txt")).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries); string up = Arquivo.Marca(cia), code = ids[0] + " " + Soma(string.Join(" ", FLAGS) + EASED) + " " + up, game = ids[1] + " " + up + " " + Arquivo.Marca(cci);
+        var was = File.Exists(Em("id.txt")) ? File.ReadAllText(Em("id.txt")).Split('\n') : new string[0]; if (was.Length != 2) Limpa();
+        else { if (was[0] != code) Limpa("^(c|obj)$", "convertido.txt"); if (was[1] != game) Limpa("^(jogo|j(inicio|fim|vizinhos-|retratos-).*)$"); }
+        foreach (var d in new[] { "obj", "jogo" }) Directory.CreateDirectory(Em(d)); File.WriteAllText(Em("id.txt"), code + "\n" + game);
+        bool played = Traz("jogo", game, "jogo"), ready = Traz("codigo", code, "obj");
+        var root = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(pasta))); if (root.AvailableFreeSpace < (ready ? 1L : 4L) << 30 && !File.Exists(Em("convertido.txt"))) throw new Falha("espaco", root.Name);
         diz("converter", 0, null);
-        if (!File.Exists(Em("convertido.txt"))) {
+        if (!ready && !File.Exists(Em("convertido.txt"))) {
             if (Directory.Exists(Em("c"))) Directory.Delete(Em("c"), true); Directory.CreateDirectory(Em("c"));
             bool over = false; var see = new Thread(() => { while (!over) { try { diz("converter", Math.Min(1, Directory.GetFiles(Em("c")).Length / 615.0), null); } catch (IOException) { } Thread.Sleep(300); } }) { IsBackground = true }; see.Start();
             string told; try { told = Roda("converter.exe", new[] { cia, Em("c") }); } finally { over = true; see.Join(); }
             if (!Regex.IsMatch(told, "^gerado \\d+ " + MADE + "\\s*$", RegexOptions.Multiline)) throw new Falha("versao", "");
             File.WriteAllText(Em("convertido.txt"), "ok"); Marca("convertido");
         }
-        var names = Directory.GetFiles(Em("c"), "*.c").Select(Path.GetFileNameWithoutExtension).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        var size = names.ToDictionary(n => n, n => new FileInfo(Em("c/" + n + ".c")).Length); long all = size.Values.Sum(), gone = 0; int done = 0;
+        var names = (ready ? Directory.GetFiles(Em("obj"), "*.o") : Directory.GetFiles(Em("c"), "*.c")).Select(Path.GetFileNameWithoutExtension).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        var size = names.ToDictionary(n => n, n => ready ? 1 : new FileInfo(Em("c/" + n + ".c")).Length); long all = size.Values.Sum(), gone = 0; int done = 0;
         foreach (var n in names) if (File.Exists(Em("obj/" + n + ".o"))) { gone += size[n]; done++; }
         if (done > 0) Marca("retomado com " + done);
-        var queue = new Queue<string>(names.Where(n => !File.Exists(Em("obj/" + n + ".o"))).OrderByDescending(n => size[n]));
+        var queue = new Queue<string>(names.Where(n => !File.Exists(Em("obj/" + n + ".o"))).OrderBy(n => (uint)Array.IndexOf(SLOW, n)).ThenByDescending(n => size[n]));
         // the title runs beside the compiler: from nothing to a town first, then in parts the villagers and the pictures
-        int many = Maos(), games = 0, most = Math.Max(1, Math.Min(4, many / 2)); var parts = new Queue<string[]>(); var ran = new Dictionary<string, double>(); bool begun = File.Exists(Em("jogo/cena"));
+        int many = Maos(), games = 0, most = Math.Max(1, Math.Min(4, many / 2)); var parts = new Queue<string[]>(); var ran = new Dictionary<string, double>(); bool begun = played || File.Exists(Em("jogo/cena")) && File.Exists(Em("jogo/nome"));
         Action cut = () => { foreach (var k in new[] { new { n = "vizinhos", of = 8, all = 60.0 }, new { n = "retratos", of = 42, all = (double)PICTURES } }) for (int i = 0; i < k.of; i++) if (File.Exists(Em("jogo/" + k.n[0] + i))) ran[k.n[0] + "" + i] = k.all / k.of; else parts.Enqueue(new[] { k.n, i + "", k.of + "" }); };
         if (begun) { ran["i"] = 30; cut(); } else parts.Enqueue(new[] { "inicio" });
         Action say = () => { double p; int[] n; lock (tranca) { p = .8 * gone / all + .2 * Math.Min(1, ran.Values.Sum() / (PICTURES + 90)); n = new[] { done, names.Length, Math.Min(PICTURES, (int)Math.Round(ran.Where(r => r.Key[0] == 'r').Sum(r => r.Value))) }; } diz("compilar", p, n); };
+        // what was begun just now hasn't taken its memory yet
+        int busy = 0; var young = new Queue<KeyValuePair<double, double>>(); Func<double, bool> room = gb => { double now = relogio.Elapsed.TotalSeconds; while (young.Count > 0 && young.Peek().Key < now - 12) young.Dequeue(); if (busy > 0 && Filhos.Livre() - young.Sum(y => y.Value) < gb + .4) return false; young.Enqueue(new KeyValuePair<double, double>(now, gb)); busy++; return true; };
         Marca(many + " de cada vez, " + Filhos.Livre().ToString("0.0") + " GB livres"); say();
         ThreadStart work = () => {
             try { while (falha == null) {
                 string name = null; string[] what = null; bool wait = false;
                 lock (tranca) {
-                    if (parts.Count > 0 && games < (queue.Count > 0 ? most : Math.Min(8, many))) { what = parts.Dequeue(); games++; }
-                    else if (queue.Count > 0) name = queue.Dequeue();
+                    if (parts.Count > 0 && games < (queue.Count > 0 ? most : Math.Min(8, many)) && room(1.3)) { what = parts.Dequeue(); games++; }
+                    else if (queue.Count > 0) { if (room(.3)) name = queue.Dequeue(); else wait = true; }
                     else if (parts.Count > 0 || !begun) wait = true; else return;
                 }
                 if (wait) { Thread.Sleep(300); continue; }
                 if (what != null) {
                     var key = what[0][0] + (what.Length > 1 ? what[1] : ""); double worth = what[0] == "inicio" ? 30 : (what[0] == "retratos" ? PICTURES : 60.0) / int.Parse(what[2]);
-                    try { Joga(what, f => { lock (tranca) ran[key] = worth * f; say(); }); } finally { lock (tranca) games--; }
+                    try { Joga(what, f => { lock (tranca) ran[key] = worth * f; say(); }); } finally { lock (tranca) { games--; busy--; } }
                     lock (tranca) { ran[key] = worth; if (what[0] == "inicio") { begun = true; cut(); Marca("jogo aberto"); } }
-                } else { Compila(name); lock (tranca) { gone += size[name]; done++; if (done == names.Length) Marca("compilado"); } }
+                } else { try { Compila(name); } finally { lock (tranca) busy--; } lock (tranca) { gone += size[name]; done++; if (done == names.Length) Marca("compilado"); } }
                 say();
             } } catch (Exception e) { bool first; lock (tranca) { first = falha == null; if (first) falha = e; } if (first) Para(); }
         };
@@ -170,13 +223,16 @@ class Obra {
         File.WriteAllText(Em("objs.rsp"), string.Join("\n", names.Select(n => "obj/" + n + ".o"))); diz("juntar", .4, null);
         Roda("zig.exe", LINK.Concat(new[] { "-T", Peca("link.ld"), Peca("port.o"), "given.o", "@objs.rsp" })); Marca("juntado"); diz("juntar", .8, null);
         Nro(Em("jogo.elf"), saida + ".parte"); if (File.Exists(saida)) File.Delete(saida); File.Move(saida + ".parte", saida); Marca("NRO de " + new FileInfo(saida).Length + " bytes");
+        Guarda("codigo", code, "obj", names.Select(n => n + ".o")); Guarda("jogo", game, "jogo", Directory.GetFiles(Em("jogo")).Select(Path.GetFileName).Where(n => n != "nome" && n != "cena" && !n.EndsWith(".bin")));
         Limpa(); diz("pronto", 1, null);
     }
+    static string Soma(string s) { using (var h = SHA256.Create()) return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(s)), 0, 4).Replace("-", "").ToLowerInvariant(); }
     /// only what this program itself puts there
-    void Limpa() {
+    void Limpa() { Limpa("^(c|obj|jogo|j(inicio|fim|vizinhos-|retratos-).*)$", "id.txt", "convertido.txt", "given.s", "given.o", "objs.rsp", "jogo.elf"); }
+    void Limpa(string folders, params string[] files) {
         if (!Directory.Exists(pasta)) return;
-        foreach (var d in Directory.GetDirectories(pasta)) { var n = Path.GetFileName(d); if (n == "c" || n == "obj" || n == "jogo" || Regex.IsMatch(n, "^j(inicio|fim|vizinhos-|retratos-)")) Directory.Delete(d, true); }
-        foreach (var n in new[] { "id.txt", "convertido.txt", "given.s", "given.o", "objs.rsp", "jogo.elf" }) File.Delete(Em(n));
+        foreach (var d in Directory.GetDirectories(pasta)) if (Regex.IsMatch(Path.GetFileName(d), folders)) Directory.Delete(d, true);
+        foreach (var n in files) File.Delete(Em(n));
         if (!Directory.EnumerateFileSystemEntries(pasta).Any()) Directory.Delete(pasta);
     }
 

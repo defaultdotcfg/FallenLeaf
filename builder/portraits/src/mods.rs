@@ -3,6 +3,8 @@
 use crate::data::{darc, u16_at, u32_at, Files};
 
 const BALLOON: f64 = 0.6;
+/// where the title's own notices rest (saving, preparing the town), lower than the speech
+const LOW: f32 = -146.0;
 const MESSAGES: &str = "Layout/msgWin/msg_win.arc";
 const LOGO: &str = "Layout/Title/opng_titl.arc";
 const BELLS: &str = "Layout/Menu/time_bel_win.arc";
@@ -59,7 +61,7 @@ fn freeze(d: &mut [u8]) {
                             if curve != 2 { continue; }
                             let mut last = f32_at(d, k + at + 12 * (keys - 1) + 4);
                             // where the balloon rests, and where it waits off the screen, for the smaller size
-                            if balloon && target == 1 { last = match last.round() as i32 { -73 => -118.0, -186 => -310.0, other => panic!("the balloon at {other}") }; }
+                            if balloon && target == 1 { last = match last.round() as i32 { -73 if name.ends_with("msg_win_in_hard.bclan") => LOW, -73 => -118.0, -186 => -310.0, other => panic!("the balloon at {other}") }; }
                             for q in 0..keys { put(d, k + at + 12 * q + 4, last); put(d, k + at + 12 * q + 8, 0.0); }
                         }
                     }

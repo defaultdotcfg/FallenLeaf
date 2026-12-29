@@ -14,7 +14,10 @@ fn for_a_screen(registers: &[u32]) -> bool {
 }
 
 fn blind(registers: &[u32]) -> bool {
-    BLIND.load(std::sync::atomic::Ordering::Relaxed) && for_a_screen(registers)
+    for_a_screen(registers) && (BLIND.load(std::sync::atomic::Ordering::Relaxed) || {
+        // a closer look is at the top screen alone
+        viewport(registers).is_some_and(|(_, _, _, h)| h == 320.0) && CLOSER.lock().unwrap().is_some()
+    })
 }
 
 /// the viewport as CLOSER has it, the buffer stays as big as it was
@@ -54,4 +57,10 @@ r('''    log::trace!("immediate draw: {} vertices''','''    if blind(registers) 
 open(p,'w').write(s)
 p='zakuro/crates/zakuro-gpu/src/lib.rs'; s=open(p).read()
 import re
+r('        let output_tiled = input_linear != (flags & (1 << 5) != 0);\n','''        let output_tiled = input_linear != (flags & (1 << 5) != 0);
+        // blind: only what goes on to be drawn from matters, not what a screen shows
+        if !output_tiled && BLIND.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+''')
 print(re.findall(r'.*mod raster;',s)); s+='\npub use raster::{BLIND, CLOSER};\n'; open(p,'w').write(s)

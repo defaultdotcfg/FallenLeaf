@@ -25,6 +25,9 @@ shrink(h,update,'Layout/Title/opng_titl.arc','opng_titl_logo.bclyt','RootPane',l
 shrink(h,update,'Layout/Menu/time_bel_win.arc','time_bel_win.bclyt','N_bell',0.7,0)
 
 # the windows come and go at once: each smooth curve of their in and out animations holds its last value
+# the title's own notices (saving, preparing the town) come in w/ an animation of their own and rest lower than the speech,
+# about where its arrow is
+LOW=-146
 def freeze(d):
     count=0
     for n,off,ln in darc(d):
@@ -46,7 +49,7 @@ def freeze(d):
                             if curve!=2: continue
                             last=struct.unpack_from('<f',c,k+at+12*(keys-1)+4)[0]
                             # where the balloon rests (and where it waits, off the screen), for the smaller size
-                            if name==b'N_win_msg_00' and target==1: last={-73:-118,-186:-310}[round(last)]
+                            if name==b'N_win_msg_00' and target==1: last={-73:LOW if base=='msg_win_in_hard.bclan' else -118,-186:-310}[round(last)]
                             for q in range(keys): struct.pack_into('<2f',d,off+k+at+12*q+4,last,0.0)
                             count+=1
             p+=size

@@ -23,5 +23,7 @@ recomp-abi = { path = "../abi" }
 
 [profile.release]
 panic = "abort"
+lto = "fat"
+codegen-units = 1
 
 [workspace]
