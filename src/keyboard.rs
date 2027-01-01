@@ -411,7 +411,7 @@ impl Keyboard {
         if wanted {
             self.cancels = 0;
         }
-        self.chat = closes(&pixels);
+        self.chat = closes(&pixels) && field(memory, true).is_some();
         let before = field(memory, self.chat).unwrap_or_default();
         self.text = ask(&before).map(|text| typeable(&text)).unwrap_or_default();
         // a message's end that wouldn't go in, the title would leave it out as well
