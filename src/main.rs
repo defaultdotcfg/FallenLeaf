@@ -527,6 +527,7 @@ fn run() {
     *zakuro_core::mods::FOLDERS.lock().unwrap() = Some(folders);
     // the port's own changes are always on, these are here to look for what's to blame when something goes wrong
     let [stacks_on, museum_on, letters_on, tools_on, clock_on, camera_on, keyboard_on, photos_on, mic_on] = [true; 9];
+    let camera_on = camera_on && extras.on(extras::CAMERAS);
     let config = Config {
         linked: Some(code),
         update: Some(format!("{DIR}/update.cia").into()),

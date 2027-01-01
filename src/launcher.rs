@@ -3,7 +3,7 @@ use crate::canvas::{inside, Canvas, Rect, Side};
 use crate::modes::{Modes, MODES};
 use crate::portrait::{Part, Portraits};
 use crate::profiles::{Backup, Profile, Shelf};
-use crate::extras::{Extra, Extras};
+use crate::extras::{Extra, Extras, CAMERAS};
 use crate::items::{Items, ALL, GROUPS, PICTURE};
 use crate::pockets::{belongs, better, pile, piled, tool, EMPTY, KINDS as BELT, SLOTS, WALLET_MOST};
 use crate::making::{Drawn, Making, MAP, NAMES, STEPS};
@@ -647,14 +647,14 @@ impl Launcher {
             Key::Down if here => self.focus = save,
             Key::ZL | Key::ZR => {
                 let Page::Looks { resident, looks, .. } = &mut self.page else { return None };
-                let who = &self.profiles[self.picked].residents;
+                let who: Vec<&Resident> = self.profiles[self.picked].residents.iter().filter(|one| !one.clothes.contains(&OWN)).collect();
                 let now = who.iter().position(|one| one.index == *resident).unwrap_or(0);
                 if who.len() > 1 {
-                    if choice(&who[now]) != *looks {
+                    if choice(who[now]) != *looks {
                         self.say("Salve ou cancele as mudanças antes de trocar de morador.");
                         return None;
                     }
-                    let next = &who[(now + if key == Key::ZR { 1 } else { who.len() - 1 }) % who.len()];
+                    let next = who[(now + if key == Key::ZR { 1 } else { who.len() - 1 }) % who.len()];
                     (*resident, *looks) = (next.index, choice(next));
                 }
             }
@@ -1501,9 +1501,10 @@ impl Launcher {
                 return Some(Outcome::Play(self.profile().clone()));
             }
             Do::Dress => {
-                if let Some(resident) = self.profile().residents.first() {
-                    let (resident, looks) = (resident.index, choice(resident));
-                    (self.page, self.focus) = (Page::Looks { resident, looks, row: 0 }, Do::Row(0));
+                let open = self.profile().residents.iter().find(|one| !one.clothes.contains(&OWN)).map(|one| (one.index, choice(one)));
+                match open {
+                    Some((resident, looks)) => (self.page, self.focus) = (Page::Looks { resident, looks, row: 0 }, Do::Row(0)),
+                    None => self.say("O visual só pode ser mudado aqui com as roupas iniciais. Depois de vestir outra peça no jogo, esta opção fica bloqueada."),
                 }
             }
             Do::Row(n) => {
@@ -1576,8 +1577,10 @@ impl Launcher {
             }
             Do::Yes => return self.agreed(stamp),
             Do::Mods => {
-                let list = Extras::new(self.shelf.root()).list();
-                self.focus = if list.is_empty() { Do::Close } else { Do::Switch(0) };
+                let extras = Extras::new(self.shelf.root());
+                let mut list = extras.list();
+                list.push(Extra { key: CAMERAS.into(), name: "Câmeras do FallenLeaf".into(), tells: "Segurar Cima: outras câmeras e primeira pessoa".into(), who: String::new(), on: extras.on(CAMERAS) });
+                self.focus = Do::Switch(0);
                 (self.page, self.scroll) = (Page::Mods(list), (0.0, 0.0));
             }
             Do::Switch(n) => {

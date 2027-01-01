@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 /// a folder named like that is how other systems have one mod alone, still taken, over all the others
 pub const TITLE: &str = "0004000000086300";
 const OFF: &str = "desligados.txt";
+/// the port's other cameras, switched like a mod though there's no folder of it
+pub const CAMERAS: &str = "fallenleaf-cameras";
 
 /// which of ours has each of our files
 const FILES: [(&str, &str); 5] = [
