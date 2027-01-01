@@ -1554,3 +1554,35 @@ index 01dc563..85d39a3 100644
  pub(crate) mod glsl;
  #[cfg(feature = "jit")]
  mod jit;
+diff --git a/crates/zakuro-core/src/services/apt.rs b/crates/zakuro-core/src/services/apt.rs
+index 28c8632..55f58da 100644
+--- a/crates/zakuro-core/src/services/apt.rs
++++ b/crates/zakuro-core/src/services/apt.rs
+@@ -345,8 +345,26 @@ pub fn handle(system: &mut System, buffer: &CommandBuffer, header: Header) -> bo
+             buffer.reply(&mut system.memory, command, &[]);
+             true
+         }
++        // StartSystemApplet(applet id, ...), the instruction manual among them. There's none to run, and the title waits to be
++        // woken by the one it started: it closes right away, w/ nothing to say
++        0x001F => {
++            let applet = buffer.get(&mut system.memory, 1);
++            log::info!("apt: system applet 0x{applet:03X} started, closing it right away");
++            send_parameter(
++                system,
++                Parameter {
++                    sender: applet,
++                    destination: APPLICATION,
++                    signal: SIGNAL_WAKEUP_BY_EXIT,
++                    buffer: Vec::new(),
++                    object: None,
++                },
++            );
++            buffer.reply(&mut system.memory, command, &[]);
++            true
++        }
+         // PrepareToStartApplication, StartApplication and the rest of the launch machinery, nothing to do w/ only one title running
+-        0x0015 | 0x0017 | 0x0019 | 0x001B | 0x001F => {
++        0x0015 | 0x0017 | 0x0019 | 0x001B => {
+             buffer.reply(&mut system.memory, command, &[]);
+             true
+         }
