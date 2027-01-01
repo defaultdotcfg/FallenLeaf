@@ -19,6 +19,8 @@ pub enum Menu {
     Pockets,
     Designs,
     Catalog,
+    /// the red tab, the fourth: only there once the title gives the player a card
+    Card,
 }
 
 type Point = (usize, usize, u32);
@@ -71,6 +73,10 @@ pub fn menu(pixels: &[u8]) -> Option<Menu> {
         // the band under the three kinds, the grid slides w/ the page
         if is(&[(3, 60, 0x6BCFFF), (3, 66, 0x4A92EF), (100, 60, 0x6BCFFF), (40, 68, 0x4A92EF)], 32, 0) {
             return Some(Menu::Catalog);
+        }
+        // its own two pages, orange and purple
+        if is(&[(20, 48, 0xF76D10), (60, 38, 0xF76D10), (150, 48, 0xF76D10), (170, 48, 0xBD4184), (190, 40, 0xBD4184), (300, 48, 0xBD4184)], 20, 1) {
+            return Some(Menu::Card);
         }
         return None;
     }
@@ -140,14 +146,21 @@ pub fn resting(pixels: &[u8]) -> bool {
     pixels.len() >= 320 * 240 * 4 && (1..240).step_by(3).all(|y| (1..320).step_by(3).filter(|&x| !icon(x, y)).all(|x| check(&pixels[(y * 320 + x) * 4..])))
 }
 
-/// where to tap for a button on a menu
-pub fn tap(menu: Menu, button: u64) -> Option<(u16, u16)> {
+/// how many tabs there are to go thru, the red one comes later than the other three
+fn tab_count(pixels: &[u8]) -> i32 {
+    if matches(pixels, &[(202, 8, 0xE73431)], 40, 0) { 4 } else { 3 }
+}
+
+/// where to tap for a button on a menu w/ so many tabs
+pub fn tap(menu: Menu, button: u64, tabs: i32) -> Option<(u16, u16)> {
     use Menu::*;
     // the tabs, left to right
-    let tab = |n: i32| (28 + 50 * n.rem_euclid(3) as u16, 10);
+    let tabs = if menu == Card { 4 } else { tabs };
+    let tab = |n: i32| (28 + 50 * n.rem_euclid(tabs) as u16, 10);
     let at = match menu {
         Pockets => 0,
         Designs => 1,
+        Card => 3,
         _ => 2,
     };
     match (menu, button) {
@@ -155,8 +168,8 @@ pub fn tap(menu: Menu, button: u64) -> Option<(u16, u16)> {
         (Legend, ZL) => Some((307, 122)),
         (Map | Legend | Bare, MINUS) => Some((160, 228)),
         (Chat, ZR) => Some((60, 223)),
-        (Pockets | Designs | Catalog, L) => Some(tab(at - 1)),
-        (Pockets | Designs | Catalog, R) => Some(tab(at + 1)),
+        (Pockets | Designs | Catalog | Card, L) => Some(tab(at - 1)),
+        (Pockets | Designs | Catalog | Card, R) => Some(tab(at + 1)),
         // the catalog's pages, the pad already goes thru its three kinds
         (Catalog, ZL) => Some((36, 217)),
         (Catalog, ZR) => Some((284, 217)),
@@ -219,7 +232,7 @@ impl Shortcuts {
             let button = pressed & pressed.wrapping_neg();
             let pixels = bottom();
             let menu = menu(&pixels);
-            if let Some(mut at) = menu.and_then(|menu| tap(menu, button)) {
+            if let Some(mut at) = menu.and_then(|menu| tap(menu, button, tab_count(&pixels))) {
                 self.taken |= button;
                 // the legend's pages, one after the other, and closed after the last. The title opens it where it was
                 // left, so it's taken back to the first
@@ -278,6 +291,12 @@ mod tests {
                 println!("vazia {path}");
             }
         }
+    }
+
+    #[test]
+    fn l_and_r_go_around_the_tabs_there_are() {
+        assert_eq!((tap(Menu::Catalog, R, 3), tap(Menu::Catalog, R, 4)), (Some((28, 10)), Some((178, 10))));
+        assert_eq!((tap(Menu::Pockets, L, 4), tap(Menu::Card, R, 4), tap(Menu::Card, L, 4)), (Some((178, 10)), Some((28, 10)), Some((128, 10))));
     }
 
     #[test]
