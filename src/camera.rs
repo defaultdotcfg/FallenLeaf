@@ -278,7 +278,7 @@ const NEAR_BY: u32 = 0x10_0000;
 const GAIN: f32 = 14.0;
 /// thru the eyes of who walks: how high those are over their feet, how much of the height is seen, what's nearest, and how
 /// far up and down they look. A bit slower, it's seen from close up
-const EYES: f32 = 30.0;
+const EYES: f32 = 36.0;
 const WIDE: f32 = 0.96;
 const NEAREST: f32 = 9.0;
 /// they're ahead of the face, w/ the hair behind, but not so close to where the room ends that a wall would be too near to be
